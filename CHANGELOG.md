@@ -105,6 +105,11 @@
 ## 2026-11-27 — Chat statistics tiles fit larger text
 
 - Chat statistics tiles now have room for their labels and captions at larger text sizes.
+## 2026-11-27 — Avatar initials and chat headers
+
+- Avatar initials now include letters from non-English names.
+- Chats without handles no longer show actions that need a contact or crash in headers and typing indicators.
+- Conversation details and Samsung's unread count now label chats and members accurately.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

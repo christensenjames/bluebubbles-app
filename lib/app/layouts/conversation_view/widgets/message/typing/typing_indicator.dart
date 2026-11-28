@@ -136,15 +136,16 @@ class _TypingIndicatorState extends State<TypingIndicator> with SingleTickerProv
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 10, right: 10),
-                child: ContactAvatarWidget(
-                  handle: ChatStateScope.chatOf(context).handles.first,
-                  size: 25,
-                  fontSize: context.theme.textTheme.bodyMedium!.fontSize!,
-                  borderThickness: 0.1,
+              if (ChatStateScope.chatOf(context).handles.firstOrNull case final handle?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 10, right: 10),
+                  child: ContactAvatarWidget(
+                    handle: handle,
+                    size: 25,
+                    fontSize: context.theme.textTheme.bodyMedium!.fontSize!,
+                    borderThickness: 0.1,
+                  ),
                 ),
-              ),
               const AnimatedDot(index: 2),
               const AnimatedDot(index: 1),
               const AnimatedDot(index: 0),

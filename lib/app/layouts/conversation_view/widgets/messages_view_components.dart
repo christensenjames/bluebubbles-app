@@ -24,16 +24,20 @@ class TypingIndicatorRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chat = ChatStateScope.chatOf(context);
+    final handle = chat.handles.firstOrNull;
     return Obx(() => Row(
           key: controller.typingInfoKey,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            if (controller.showTypingIndicator.value && SettingsSvc.settings.alwaysShowAvatars.value && iOS)
+            if (controller.showTypingIndicator.value &&
+                SettingsSvc.settings.alwaysShowAvatars.value &&
+                iOS &&
+                handle != null)
               Padding(
                 padding: const EdgeInsets.only(left: 10.0),
                 child: ContactAvatarWidget(
-                  key: Key("${chat.handles.first.address}-typing-indicator"),
-                  handle: chat.handles.first,
+                  key: Key("${handle.address}-typing-indicator"),
+                  handle: handle,
                   size: 30,
                   fontSize: 14,
                   borderThickness: 0.1,

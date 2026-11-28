@@ -23,6 +23,7 @@ class MaterialHeader extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final handle = controller.chat.handles.firstOrNull;
     final headerColor = context.material
         ? context.theme.colorScheme.surfaceContainer
         : context.theme.colorScheme.surfaceContainerHighest;
@@ -86,20 +87,20 @@ class MaterialHeader extends StatelessWidget implements PreferredSizeWidget {
                 padding: EdgeInsets.only(top: hasCustomTitleBar ? 20 : 0),
                 child: ManualMark(controller: controller),
               ),
-              if (Platform.isAndroid && !controller.chat.isGroup && controller.chat.handles.first.address.isPhoneNumber)
+              if (Platform.isAndroid && !controller.chat.isGroup && handle != null && handle.address.isPhoneNumber)
                 IconButton(
                   tooltip: "Call",
                   icon: Icon(Icons.call_outlined, color: _foregroundColor),
                   onPressed: () {
-                    launchUrl(Uri(scheme: "tel", path: controller.chat.handles.first.address));
+                    launchUrl(Uri(scheme: "tel", path: handle.address));
                   },
                 ),
-              if (Platform.isAndroid && !controller.chat.isGroup && controller.chat.handles.first.address.isEmail)
+              if (Platform.isAndroid && !controller.chat.isGroup && handle != null && handle.address.isEmail)
                 IconButton(
                   tooltip: "Send email",
                   icon: Icon(Icons.mail_outlined, color: _foregroundColor),
                   onPressed: () {
-                    launchUrl(Uri(scheme: "mailto", path: controller.chat.handles.first.address));
+                    launchUrl(Uri(scheme: "mailto", path: handle.address));
                   },
                 ),
               Padding(
@@ -297,7 +298,7 @@ class _ChatIconAndTitleState extends CustomState<_ChatIconAndTitle, void, Conver
                 }
                 if (hideAddress) return const SizedBox.shrink();
                 if (samsung && !controller.chat.isGroup && !title.isPhoneNumber && !title.isEmail) {
-                  return Text(controller.chat.handles[0].address,
+                  return Text(controller.chat.handles.firstOrNull?.address ?? "Unknown",
                       style: style, maxLines: 1, overflow: TextOverflow.fade);
                 }
                 if (material &&

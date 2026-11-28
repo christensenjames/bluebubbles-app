@@ -181,11 +181,12 @@ class ExpressiveChatHeader extends StatelessWidget {
         }),
       );
     }
+    final memberCount = chat.people.length;
 
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Text(
-        "${chat.people.length} members · ${chat.service.label}",
+        "$memberCount other member${memberCount == 1 ? "" : "s"} · ${chat.service.label}",
         textAlign: TextAlign.center,
         style: context.theme.textTheme.bodyMedium!.copyWith(
           color: context.theme.colorScheme.onSurfaceVariant,
@@ -238,7 +239,8 @@ class ExpressiveChatHeader extends StatelessWidget {
       ];
     }
 
-    final contact = chat.handles.isNotEmpty ? chat.handles.first.contactsV2.firstOrNull : null;
+    final handle = chat.handles.firstOrNull;
+    final contact = handle?.contactsV2.firstOrNull;
     final hasContact = contact != null && contact.isNative;
 
     return [
@@ -247,18 +249,18 @@ class ExpressiveChatHeader extends StatelessWidget {
         label: "Message",
         onPressed: () => Navigator.of(context).pop(),
       ),
-      if (_canCall)
+      if (_canCall && handle != null)
         M3EButtonGroupItem(
           icon: Icons.call_outlined,
           label: "Call",
-          onPressed: () => showAddressPicker(contact, chat.handles.first, context),
-          onLongPress: () => showAddressPicker(contact, chat.handles.first, context, isLongPressed: true),
+          onPressed: () => showAddressPicker(contact, handle, context),
+          onLongPress: () => showAddressPicker(contact, handle, context, isLongPressed: true),
         ),
-      if (!kIsWeb && !kIsDesktop)
+      if (!kIsWeb && !kIsDesktop && handle != null)
         M3EButtonGroupItem(
           icon: Icons.video_call_outlined,
           label: "Video",
-          onPressed: () => showAddressPicker(contact, chat.handles.first, context, video: true),
+          onPressed: () => showAddressPicker(contact, handle, context, video: true),
         ),
       if (canFaceTime(chat))
         M3EButtonGroupItem(
@@ -266,22 +268,21 @@ class ExpressiveChatHeader extends StatelessWidget {
           label: "FaceTime",
           onPressed: () => startFaceTimeCall(context, chat),
         ),
-      if (chat.handles.isNotEmpty &&
-          ((contact?.emailAddresses.isNotEmpty ?? false) || chat.handles.first.address.contains("@")))
+      if (handle != null && ((contact?.emailAddresses.isNotEmpty ?? false) || handle.address.contains("@")))
         M3EButtonGroupItem(
           icon: Icons.email_outlined,
           label: "Mail",
-          onPressed: () => showAddressPicker(contact, chat.handles.first, context, isEmail: true),
+          onPressed: () => showAddressPicker(contact, handle, context, isEmail: true),
         ),
-      if (!kIsWeb && !kIsDesktop)
+      if (!kIsWeb && !kIsDesktop && handle != null)
         M3EButtonGroupItem(
           icon: hasContact ? Icons.info_outline : Icons.person_add_outlined,
           label: hasContact ? "Info" : "Add contact",
           onPressed: () async {
             if (!hasContact) {
               await MethodChannelSvc.actions.openContactForm(
-                address: chat.handles.first.address,
-                isEmail: chat.handles.first.address.isEmail,
+                address: handle.address,
+                isEmail: handle.address.isEmail,
               );
             } else {
               try {
