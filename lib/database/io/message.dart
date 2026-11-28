@@ -1117,6 +1117,9 @@ class Message {
     return false;
   }
 
+  bool shouldReplace(Message stored) =>
+      isNewerThan(stored) || (!stored.isNewerThan(this) && fillsGapsIn(stored));
+
   /// Takes [incoming]'s values for the fields a push copy can leave out (the server trims it to fit FCM's 4KB limit),
   /// keeping this message's own where [incoming] has none. Every merge of an incoming copy into a stored one goes
   /// through here so they agree; [Message.merge] (sync) has its own rules for full copies.

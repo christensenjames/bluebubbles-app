@@ -1518,7 +1518,7 @@ class OutgoingMessageHandler {
   /// have already processed the socket echo:
   ///
   /// * If [replacement.guid] is already in the DB (socket beat HTTP): update
-  ///   the existing record if [replacement] is newer, clean up the stale temp,
+  ///   the existing record if [replacement] is newer or fills gaps, clean up the stale temp,
   ///   and update the controller.
   /// * Otherwise: call [Message.replaceMessage] to rename the temp record to
   ///   the real GUID.
@@ -1533,11 +1533,12 @@ class OutgoingMessageHandler {
     late Message _confirmedMessage;
 
     if (alreadyPresent != null) {
-      // Socket event won the race — real GUID is already in the DB.
-      final isNewer = replacement.isNewerThan(alreadyPresent);
-      if (isNewer) {
+      _confirmedMessage = alreadyPresent;
+      var updatedMessage = false;
+      if (replacement.shouldReplace(alreadyPresent)) {
         try {
-          await Message.replaceMessage(replacement.guid, replacement);
+          _confirmedMessage = await Message.replaceMessage(replacement.guid, replacement);
+          updatedMessage = true;
         } catch (ex, st) {
           Logger.warn(
               'Unable to replace message with GUID, "${replacement.guid}". The socket likely confirmed the message first.',
@@ -1546,8 +1547,6 @@ class OutgoingMessageHandler {
               tag: _tag);
         }
       }
-      // alreadyPresent was fetched from the DB and has a valid id.
-      _confirmedMessage = alreadyPresent;
 
       // Clean up the stale temp record if it's distinct from the real one.
       if (existingGuid != replacement.guid) {
@@ -1558,10 +1557,13 @@ class OutgoingMessageHandler {
             // The socket's copy is already on screen under the real GUID, so the placeholder is removed rather than
             // renamed into a second bubble
             MessagesSvc(chat.guid).removeMessage(stale);
-            MessagesSvc(chat.guid).updateMessage(replacement);
+            updatedMessage = true;
           }
         }
       } else {}
+      if (updatedMessage && Get.isRegistered<MessagesService>(tag: chat.guid)) {
+        MessagesSvc(chat.guid).updateMessage(_confirmedMessage);
+      }
     } else {
       _confirmedMessage = await swapOutgoingMessage(chat, existingGuid, replacement);
       if (Get.isRegistered<MessagesService>(tag: chat.guid)) {

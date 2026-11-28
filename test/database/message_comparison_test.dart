@@ -1,3 +1,4 @@
+import 'package:bluebubbles/database/global/attributed_body.dart';
 import 'package:bluebubbles/database/io/message.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,5 +24,27 @@ void main() {
   ];
   for (final (name, message, other, expected) in cases) {
     test(name, () => expect(message.isNewerThan(other), expected));
+  }
+
+  final body = [AttributedBody(string: 'hello', runs: [])];
+  final replacementCases = <(String, Message, Message, bool)>[
+    ('equal dates without gaps', Message(dateCreated: old), Message(dateCreated: old), false),
+    ('equal dates fill attributed body', Message(dateCreated: old, attributedBody: body), Message(dateCreated: old), true),
+    ('equal dates fill country', Message(dateCreated: old, country: 'US'), Message(dateCreated: old), true),
+    ('newer without gaps', Message(dateCreated: recent), Message(dateCreated: old), true),
+    ('older with gaps', Message(dateCreated: old, attributedBody: body), Message(dateCreated: recent), false),
+    ('older without gaps', Message(dateCreated: old), Message(dateCreated: recent), false),
+    ('error alone does not break tie', Message(dateCreated: old, error: 1), Message(dateCreated: old), false),
+    ('error copy fills gap', Message(dateCreated: old, error: 1, attributedBody: body), Message(dateCreated: old), true),
+    ('error-free copy fills gap on tie', Message(dateCreated: old, attributedBody: body),
+        Message(dateCreated: old, error: 1), true),
+    ('error-free copy without gap on tie', Message(dateCreated: old), Message(dateCreated: old, error: 1), false),
+    ('stored error blocks newer error-free copy without gaps', Message(dateCreated: recent),
+        Message(dateCreated: old, error: 1), false),
+    ('newer error-free copy fills gap', Message(dateCreated: recent, attributedBody: body),
+        Message(dateCreated: old, error: 1), true),
+  ];
+  for (final (name, message, stored, expected) in replacementCases) {
+    test('replacement: $name', () => expect(message.shouldReplace(stored), expected));
   }
 }
