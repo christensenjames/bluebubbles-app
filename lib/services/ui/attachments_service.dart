@@ -821,7 +821,7 @@ class AttachmentsService extends GetxService {
         success = ReturnCode.isSuccess(returnCode);
         if (!success) {
           final logs = await session.getAllLogsAsString();
-          Logger.warn('ffmpeg thumbnail failed for $filePath (rc=$returnCode) command="${args.join(' ')}" logs=$logs',
+          Logger.warn('ffmpeg thumbnail failed for $filePath (rc=$returnCode) command=$args logs=$logs',
               tag: 'VideoThumbnail');
         }
       }
