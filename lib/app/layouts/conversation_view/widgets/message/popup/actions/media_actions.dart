@@ -16,7 +16,9 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 Future<void> downloadAttachment(MessagePopupActionContext ctx) async {
   try {
-    dynamic content;
+    ctx.popDetails();
+    final attachment = ctx.part.attachments.first;
+    final PlatformFile? content;
     if (ctx.isEmbeddedMedia) {
       content = PlatformFile(
         name: basename(ctx.message.interactiveMediaPath!),
@@ -24,14 +26,13 @@ Future<void> downloadAttachment(MessagePopupActionContext ctx) async {
         size: 0,
       );
     } else {
-      content = AttachmentsSvc.getContent(ctx.part.attachments.first);
+      content = await AttachmentsSvc.resolveExplicitFile(attachment);
     }
 
-    if (content is PlatformFile) {
-      ctx.popDetails();
+    if (content != null) {
       await AttachmentsSvc.saveToDisk(
         content,
-        isDocument: ctx.part.attachments.first.mimeStart != "image" && ctx.part.attachments.first.mimeStart != "video",
+        isDocument: attachment.mimeStart != "image" && attachment.mimeStart != "video",
       );
     }
   } catch (ex, trace) {
@@ -47,7 +48,7 @@ Future<void> openAttachmentWeb(MessagePopupActionContext ctx) async {
 
 Future<void> openInImageViewer(MessagePopupActionContext ctx) async {
   try {
-    final content = AttachmentsSvc.getContent(ctx.part.attachments.first);
+    final content = AttachmentsSvc.getContent(ctx.part.attachments.first, isExplicitDownload: false);
     if (content is! PlatformFile || isNullOrEmptyString(content.path)) {
       ctx.showSnack("Open Error", "Failed to find image file path!", type: SnackbarType.error);
       return;
@@ -254,7 +255,7 @@ void redownload(MessagePopupActionContext ctx) {
   if (msgGuid != null) {
     for (final Attachment? element in ctx.part.attachments) {
       if (element != null) {
-        unawaited(ctx.service.redownloadAttachment(msgGuid, element));
+        unawaited(ctx.service.redownloadAttachment(msgGuid, element, isExplicitDownload: true));
       }
     }
   }

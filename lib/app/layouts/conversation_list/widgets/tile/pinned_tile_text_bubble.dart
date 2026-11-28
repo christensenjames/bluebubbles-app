@@ -103,6 +103,7 @@ class PinnedTileTextBubbleState extends CustomState<PinnedTileTextBubble, void, 
     if (!mounted) return;
     AttachmentDownloader.startDownload(
       attachment,
+      isExplicitDownload: false,
       onComplete: (_) {
         unawaited(_onPreviewDownloaded(attachment));
       },

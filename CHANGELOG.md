@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-27 — Full-resolution attachment downloads
+
+- **Attachments:** user-requested downloads, re-downloads, saves and shares fetch the original even
+  when cellular image resizing is enabled. Automatic downloads still use the cellular size limit.
+  An explicit request joining a resized transfer waits for a full-resolution retry before exporting.
+
 ## 2026-11-25 — Back shows the chat list again on phones
 
 - **Navigation (phone layout):** upstream v2.1.6 moved chats and Settings pages into the split

@@ -76,6 +76,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
   ScrollPhysics? physics;
   final ValueNotifier<double> _dismissProgress = ValueNotifier(0);
   final Map<int, GlobalKey> _pageKeys = {};
+  final Map<int, int> _fileRevisions = {};
 
   VideoController? _inlineController;
 
@@ -197,6 +198,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
       }
       controller = PageController(initialPage: currentIndex);
     }
+    _loadOriginal(currentIndex);
     if (material) _applySystemUi();
   }
 
@@ -207,6 +209,23 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
     _dismissProgress.dispose();
     if (material) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
+  }
+  Future<void> _loadOriginal(int index) async {
+    final selected = attachments[index];
+    if (selected.mimeStart != "image" || selected.guid == null || selected.guid!.startsWith("temp")) return;
+    try {
+      final content = AttachmentsSvc.getContent(selected, autoDownload: false, isExplicitDownload: true);
+      if (content is PlatformFile) return;
+      final file = await AttachmentsSvc.resolveExplicitFile(selected);
+      if (file != null && mounted) {
+        setState(() => _fileRevisions[index] = (_fileRevisions[index] ?? 0) + 1);
+      }
+    } catch (ex, trace) {
+      Logger.error('Failed to download ${selected.guid}', error: ex, trace: trace);
+      if (mounted) {
+        showSnackbar('Error', 'Failed to download ${selected.transferName ?? 'attachment'}!', type: SnackbarType.error);
+      }
+    }
   }
 
   @override
@@ -358,12 +377,16 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                     // after a zoomed image permanently locks the PageView from then on.
                     physics = null;
                   });
+                  _loadOriginal(val);
                 },
                 controller: controller,
                 itemBuilder: (BuildContext context, int index) {
                   final attachment = attachments[index];
-                  dynamic content = AttachmentsSvc.getContent(attachment,
-                      path: attachment.guid == null ? attachment.transferName : null);
+                  dynamic content = AttachmentsSvc.getContent(
+                    attachment,
+                    isExplicitDownload: false,
+                    path: attachment.guid == null ? attachment.transferName : null,
+                  );
                   final key = attachment.guid ?? attachment.transferName ?? randomString(8);
 
                   if (content is PlatformFile) {
@@ -374,6 +397,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                           key: material ? _pageKey(index) : Key(key),
                           attachment: attachment,
                           file: content,
+                          fileRevision: _fileRevisions[index] ?? 0,
                           showInteractions: widget.showInteractions,
                           onOpenCollectionGallery: _hasCollectionGallery ? _openCollectionGallery : null,
                           updatePhysics: (ScrollPhysics p) {
@@ -422,11 +446,15 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                     return InkWell(
                       onTap: () {
                         setState(() {
-                          content = AttachmentDownloader.startDownload(content, onComplete: (file) {
-                            setState(() {
-                              content = file;
-                            });
-                          });
+                          content = AttachmentDownloader.startDownload(
+                            content,
+                            isExplicitDownload: true,
+                            onComplete: (file) {
+                              setState(() {
+                                content = file;
+                              });
+                            },
+                          );
                         });
                       },
                       child: Column(
@@ -463,11 +491,15 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                       onTap: () {
                         final AttachmentDownloadController _content = content;
                         if (_content.state.value != AttachmentDownloadState.error) return;
-                        content = AttachmentDownloader.startDownload(_content.attachment, onComplete: (file) {
-                          setState(() {
-                            content = file;
-                          });
-                        });
+                        content = AttachmentDownloader.startDownload(
+                          _content.attachment,
+                          isExplicitDownload: true,
+                          onComplete: (file) {
+                            setState(() {
+                              content = file;
+                            });
+                          },
+                        );
                       },
                       child: Padding(
                         padding: const EdgeInsets.all(20.0),

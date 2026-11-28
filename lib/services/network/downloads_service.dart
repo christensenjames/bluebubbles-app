@@ -34,9 +34,71 @@ AttachmentDownloadService AttachmentDownloader = Get.isRegistered<AttachmentDown
     ? Get.find<AttachmentDownloadService>()
     : Get.put(AttachmentDownloadService());
 
+typedef AttachmentDownloadRequest = Future<Response> Function(
+  String guid, {
+  void Function(int, int)? onReceiveProgress,
+  int? maxSize,
+  CancelToken? cancelToken,
+  String? savePath,
+});
+
 class AttachmentDownloadService extends GetxService {
   final RxList<String> downloaders = <String>[].obs;
   final Map<String, List<AttachmentDownloadController>> _downloaders = {};
+  final Future<List<ConnectivityResult>> Function() _checkConnectivity;
+  final bool Function() _lowQualityImagesOnCellular;
+  final AttachmentDownloadRequest _downloadRequest;
+  final Future<void> Function(Attachment) _saveAttachment;
+
+  AttachmentDownloadService({
+    Future<List<ConnectivityResult>> Function()? checkConnectivity,
+    bool Function()? lowQualityImagesOnCellular,
+    AttachmentDownloadRequest? downloadRequest,
+    Future<void> Function(Attachment)? saveAttachment,
+  })  : _checkConnectivity = checkConnectivity ?? Connectivity().checkConnectivity,
+        _lowQualityImagesOnCellular =
+            lowQualityImagesOnCellular ?? (() => SettingsSvc.settings.lowQualityImagesOnCellular.value),
+        _downloadRequest = downloadRequest ??
+            ((guid, {onReceiveProgress, maxSize, cancelToken, savePath}) => HttpSvc.attachment.download(
+                  guid,
+                  onReceiveProgress: onReceiveProgress,
+                  maxSize: maxSize,
+                  cancelToken: cancelToken,
+                  savePath: savePath,
+                )),
+        _saveAttachment = saveAttachment ?? ((a) => a.saveAsync(a.message.target));
+
+  Future<Response> downloadAttachment(
+    Attachment attachment, {
+    required bool Function() isExplicitDownload,
+    String? savePath,
+    CancelToken? cancelToken,
+    void Function(int, int)? onReceiveProgress,
+    void Function(int?)? onMaxSizeSelected,
+  }) async {
+    int? maxSize;
+    if (!isExplicitDownload() &&
+        _lowQualityImagesOnCellular() &&
+        !kIsWeb &&
+        attachment.mimeStart == "image" &&
+        attachment.mimeType != "image/gif") {
+      final connectivity = await _checkConnectivity();
+      if (!isExplicitDownload() &&
+          !connectivity.contains(ConnectivityResult.wifi) &&
+          !connectivity.contains(ConnectivityResult.ethernet)) {
+        maxSize = 1280;
+      }
+    }
+
+    onMaxSizeSelected?.call(maxSize);
+    return _downloadRequest(
+      attachment.guid!,
+      savePath: savePath,
+      maxSize: maxSize,
+      cancelToken: cancelToken,
+      onReceiveProgress: onReceiveProgress,
+    );
+  }
 
   bool _isActiveState(AttachmentDownloadState state) {
     return state == AttachmentDownloadState.queued ||
@@ -103,8 +165,13 @@ class AttachmentDownloadService extends GetxService {
     }
   }
 
-  AttachmentDownloadController startDownload(Attachment a,
-      {Function(PlatformFile)? onComplete, Function? onError, bool forceFresh = false}) {
+  AttachmentDownloadController startDownload(
+    Attachment a, {
+    Function(PlatformFile)? onComplete,
+    Function? onError,
+    bool isExplicitDownload = false,
+    bool forceFresh = false,
+  }) {
     final guid = a.guid;
     if (guid != null && forceFresh) {
       clearControllerForGuid(guid);
@@ -113,6 +180,7 @@ class AttachmentDownloadService extends GetxService {
     if (guid != null) {
       final existing = getController(guid);
       if (existing != null) {
+        if (isExplicitDownload) existing._isExplicitDownload = true;
         if (onComplete != null) existing.completeFuncs.add(onComplete);
         if (onError != null) existing.errorFuncs.add(onError);
         return existing;
@@ -120,12 +188,14 @@ class AttachmentDownloadService extends GetxService {
     }
 
     return Get.put(
-        AttachmentDownloadController(
-          attachment: a,
-          onComplete: onComplete,
-          onError: onError,
-        ),
-        tag: a.guid!);
+      AttachmentDownloadController(
+        attachment: a,
+        onComplete: onComplete,
+        onError: onError,
+        isExplicitDownload: isExplicitDownload,
+      ),
+      tag: a.guid!,
+    );
   }
 
   void _addToQueue(AttachmentDownloadController downloader) {
@@ -175,6 +245,11 @@ class AttachmentDownloadService extends GetxService {
 
 class AttachmentDownloadController extends GetxController {
   final Attachment attachment;
+  bool _isExplicitDownload;
+  int? _requestedMaxSize;
+  bool get _needsFullResolution =>
+      _isExplicitDownload && _requestedMaxSize != null && attachment.metadata?['_lowRes'] == true;
+
   final List<Function(PlatformFile)> completeFuncs = [];
   final List<Function> errorFuncs = [];
   final RxnNum progress = RxnNum();
@@ -200,6 +275,7 @@ class AttachmentDownloadController extends GetxController {
 
   AttachmentDownloadController({
     required this.attachment,
+    this._isExplicitDownload = false,
     Function(PlatformFile)? onComplete,
     Function? onError,
   }) {
@@ -306,36 +382,17 @@ class AttachmentDownloadController extends GetxController {
     // with a failure that sticks until the widget is disposed ("Failed to display image").
     final savePath = kIsWeb ? null : attachment.path;
     final tempPath = savePath == null ? null : "$savePath.part";
-    int? maxSize;
-    if (SettingsSvc.settings.lowQualityImagesOnCellular.value &&
-        !kIsWeb &&
-        attachment.mimeStart == "image" &&
-        attachment.mimeType != "image/gif") {
-      final connectivity = await Connectivity().checkConnectivity();
-      if (!connectivity.contains(ConnectivityResult.wifi) &&
-          !connectivity.contains(ConnectivityResult.ethernet)) {
-        maxSize = 1280;
-      }
-    }
-
-    final Response? response = await HttpSvc.attachment
-        .download(
-      attachment.guid!,
+    final Response? response = await AttachmentDownloader.downloadAttachment(
+      attachment,
+      isExplicitDownload: () => _isExplicitDownload,
       savePath: tempPath,
-      maxSize: maxSize,
       cancelToken: _cancelToken,
+      onMaxSizeSelected: (maxSize) => _requestedMaxSize = maxSize,
       onReceiveProgress: (count, total) {
-        // `attachment.totalBytes` is preferred on native because dio reports
-        // -1 for `total` when the server omits Content-Length. Either can be
-        // missing, so fall back to whichever is usable rather than asserting
-        // one with `!` -- a throw here fails an otherwise fine download.
         final int denominator = kIsWeb ? total : (attachment.totalBytes ?? total);
         setProgress(denominator > 0 ? count / denominator : 0);
       },
-    )
-        .then<Response?>((r) => r)
-        .catchError((err, stack) async {
-      // null: the GUID was stale and has been repaired, so retry under the new one
+    ).then<Response?>((r) => r).catchError((err, stack) async {
       if (!_repairTried && err is DioException && err.response?.statusCode == 404) {
         _repairTried = true;
         if (await _repairStaleGuid()) return null;
@@ -356,14 +413,29 @@ class AttachmentDownloadController extends GetxController {
       return;
     }
 
+    PlatformFile? processed;
     try {
-      await _processDownloadedFile(response, savePath, tempPath);
+      processed = await _processDownloadedFile(response, savePath, tempPath);
+      if (processed != null && !_needsFullResolution) {
+        attachment.isDownloaded = true;
+        await AttachmentDownloader._saveAttachment(attachment);
+      }
     } catch (e, s) {
       await _failDownload(tempPath, "post-processing failed", error: e, trace: s);
       return;
     }
 
-    if (_failed) return;
+    if (_failed || processed == null) return;
+    if (_needsFullResolution) {
+      _fetchStarted = false;
+      progress.value = null;
+      stopwatch.reset();
+      await fetchAttachment();
+      return;
+    }
+
+    file.value = processed;
+    state.value = AttachmentDownloadState.complete;
 
     // The download is complete and the state machine has said so. Everything
     // past this point is best-effort -- a failure here must not walk that back.
@@ -385,13 +457,7 @@ class AttachmentDownloadController extends GetxController {
     }
   }
 
-  /// Converts the finished response into the on-disk (or in-memory) file and
-  /// marks this controller complete.
-  ///
-  /// Everything in here runs while the UI is showing "Processing...", so any
-  /// throw that escapes it strands the controller in that state — hence the
-  /// caller wrapping this in a try/catch that routes to [_failDownload].
-  Future<void> _processDownloadedFile(Response response, String? savePath, String? tempPath) async {
+  Future<PlatformFile?> _processDownloadedFile(Response response, String? savePath, String? tempPath) async {
     attachment.webUrl = response.requestOptions.path;
     stopwatch.stop();
     Logger.info("Attachment downloaded in ${stopwatch.elapsedMilliseconds} ms");
@@ -437,7 +503,7 @@ class AttachmentDownloadController extends GetxController {
           // rejection (fetchAttachment() is fired off without being awaited).
           if (!await File(savePath).exists()) {
             await _failDownload(tempPath, "temp file lost before rename");
-            return;
+            return null;
           }
         }
       }
@@ -463,20 +529,12 @@ class AttachmentDownloadController extends GetxController {
       }
     }
 
-    // Create the PlatformFile
-    file.value = PlatformFile(
+    return PlatformFile(
       name: attachment.transferName!,
       path: kIsWeb ? null : attachment.path,
       size: kIsWeb ? bytes!.length : await File(attachment.path).length(),
       bytes: kIsWeb ? bytes : null,
     );
-
-    // Mark attachment as downloaded and save to database
-    attachment.isDownloaded = true;
-    await attachment.saveAsync(attachment.message.target);
-
-    // Mark as complete
-    state.value = AttachmentDownloadState.complete;
   }
 
   /// Optional work that runs after the download has already been marked
