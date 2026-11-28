@@ -291,6 +291,8 @@ Future<void> sharePart(MessagePopupActionContext ctx) async {
       final files = await Future.wait(ctx.part.attachments.map((attachment) async {
         try {
           return await AttachmentsSvc.resolveExplicitFile(attachment);
+        } on AttachmentDownloadCancelled {
+          rethrow;
         } catch (ex, trace) {
           Logger.error("Failed to share attachment", error: ex, trace: trace, tag: 'MessagePopup');
           return null;
@@ -305,7 +307,7 @@ Future<void> sharePart(MessagePopupActionContext ctx) async {
       Share.text(ctx.part.hasInlineAttachments ? withoutInlineAttachments(ctx.part.text!) : ctx.part.text!);
     }
   } on AttachmentDownloadCancelled {
-    ctx.showSnack("Download canceled", "The attachment download was canceled.", type: SnackbarType.info);
+    return;
   } catch (ex, trace) {
     Logger.error("Failed to share attachment", error: ex, trace: trace, tag: 'MessagePopup');
     ctx.showSnack("Share Error", "Failed to download attachment!", type: SnackbarType.error);

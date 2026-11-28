@@ -7,7 +7,6 @@ import 'package:bluebubbles/helpers/types/extensions/extensions.dart';
 import 'package:bluebubbles/helpers/types/constants.dart';
 import 'package:bluebubbles/helpers/types/helpers/string_helpers.dart';
 import 'package:bluebubbles/helpers/types/helpers/message_helper.dart';
-import 'package:bluebubbles/helpers/ui/ui_helpers.dart';
 import 'package:bluebubbles/helpers/ui/reaction_helpers.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/services.dart';
@@ -27,7 +26,7 @@ MessagesService? maybeFindMessagesSvc(String chatGuid) =>
 /// Re-downloads [attachment] through its conversation's service when one is registered, so the conversation row
 /// resets and follows the new download; otherwise through [AttachmentsSvc] alone.
 Future<void> redownloadAttachmentFromViewer(Attachment attachment,
-    {Function(PlatformFile)? onComplete, Function()? onError}) {
+    {Function(PlatformFile)? onComplete, Function()? onError}) async {
   final message = attachment.message.target;
   final chatGuid = message?.chat.target?.guid;
   final messageGuid = message?.guid;
@@ -35,7 +34,11 @@ Future<void> redownloadAttachmentFromViewer(Attachment attachment,
   if (service != null && messageGuid != null) {
     return service.redownloadAttachment(messageGuid, attachment, onComplete: onComplete, onError: onError);
   }
-  return AttachmentsSvc.redownloadAttachment(attachment, onComplete: onComplete, onError: onError);
+  try {
+    await AttachmentsSvc.redownloadAttachment(attachment, onComplete: onComplete, onError: onError);
+  } catch (_) {
+    // Preparation failures have already been reported by the download controller.
+  }
 }
 
 MessagesService ensureMessagesSvc(String chatGuid) =>
@@ -676,14 +679,10 @@ class MessagesService extends GetxController {
     } catch (e, s) {
       Logger.error('redownloadAttachment failed for $attGuid', error: e, trace: s, tag: 'MessagesService');
       if (attState != null && previousFile != null &&
-          (kIsWeb || previousFile.path == null || File(previousFile.path!).existsSync())) {
+          (previousFile.path == null || File(previousFile.path!).existsSync())) {
         attState.updateResolvedFileInternal(previousFile);
         attState.updateIsDownloadedInternal(previousDownloaded!);
         attState.updateTransferStateInternal(previousTransfer!);
-      }
-      if (onError == null) {
-        showSnackbar('Error', 'Failed to download ${attachment.transferName ?? 'attachment'}!',
-            type: SnackbarType.error);
       }
       return;
     }

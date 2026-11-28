@@ -710,6 +710,9 @@ class AttachmentsService extends GetxService {
 
     if (!kIsWeb) {
       final convertedPaths = {attachment.convertedPath, attachment.legacyConvertedPath};
+      for (final path in {attachment.path, ...convertedPaths}) {
+        invalidateVideoThumbnail(path);
+      }
       final pathsToDelete = {
         for (final path in {attachment.path, ...convertedPaths})
           ...[_videoThumbnailPath(path), _unprobedVideoThumbnailPath(path)],
@@ -718,12 +721,10 @@ class AttachmentsService extends GetxService {
           if (path != attachment.path) path,
       };
 
-      try {
-        for (final path in pathsToDelete) {
-          final file = File(path);
-          if (await file.exists()) await file.delete();
-        }
-      } catch (_) {}
+      for (final path in pathsToDelete) {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      }
       await deleteImagePreviews(attachment);
 
       final imageCache = PaintingBinding.instance.imageCache;
@@ -763,13 +764,19 @@ class AttachmentsService extends GetxService {
     if (attachment.guid == null || attachment.guid!.startsWith('temp')) {
       return;
     }
-    final controller = AttachmentDownloader.startDownload(
+    late final AttachmentDownloadController controller;
+    controller = AttachmentDownloader.startDownload(
       attachment,
       isExplicitDownload: true,
       forceFresh: true,
       deferred: true,
       onComplete: onComplete,
-      onError: onError,
+      onError: onError ?? () {
+        if (identical(controller.current, controller) && !controller.cancelled) {
+          showSnackbar('Error', 'Failed to download ${attachment.transferName ?? 'attachment'}!',
+              type: SnackbarType.error);
+        }
+      },
     );
     final guid = attachment.guid!;
     final previousPreparation = _replacementPreparations[guid];
@@ -793,6 +800,7 @@ class AttachmentsService extends GetxService {
       if (updateAttachment) await attachment.saveAsync(null);
       if (identical(controller.current, controller)) controller.release();
     } catch (e, s) {
+      if (!identical(controller.current, controller)) return;
       await controller.fail('re-download preparation failed', error: e, trace: s);
       rethrow;
     } finally {
@@ -832,6 +840,14 @@ class AttachmentsService extends GetxService {
   static String _unprobedVideoThumbnailPath(String filePath) => "$filePath.v2.unprobed";
   static final _reprobedVideoPaths = <String>{};
   static final _videoThumbnailFlights = <String, Future<String?>>{};
+  static final _videoThumbnailGenerations = <String, Object>{};
+  static int _thumbnailTempId = 0;
+
+  void invalidateVideoThumbnail(String filePath) {
+    _videoThumbnailGenerations.remove(filePath);
+    _videoThumbnailFlights.remove(filePath);
+    _reprobedVideoPaths.remove(filePath);
+  }
 
   // ffmpeg-kit min has no zscale; iall=bt2020 overrides the arib-std-b67 tags that colorspace rejects.
   static const _hdrToSdrFilter = 'colorspace=all=bt709:iall=bt2020:space=smpte170m';
@@ -904,12 +920,19 @@ class AttachmentsService extends GetxService {
     if (!useCachedFile) return _generateVideoThumbnail(filePath, useCachedFile: false);
     final existing = _videoThumbnailFlights[filePath];
     if (existing != null) return existing;
-    final future = _generateVideoThumbnail(filePath, useCachedFile: true);
+    final generation = Object();
+    _videoThumbnailGenerations[filePath] = generation;
+    final future = _generateVideoThumbnail(filePath, useCachedFile: true, generation: generation);
     _videoThumbnailFlights[filePath] = future;
-    return future.whenComplete(() => _videoThumbnailFlights.remove(filePath));
+    return future.whenComplete(() {
+      if (identical(_videoThumbnailFlights[filePath], future)) {
+        _videoThumbnailFlights.remove(filePath);
+        _videoThumbnailGenerations.remove(filePath);
+      }
+    });
   }
 
-  Future<String?> _generateVideoThumbnail(String filePath, {required bool useCachedFile}) async {
+  Future<String?> _generateVideoThumbnail(String filePath, {required bool useCachedFile, Object? generation}) async {
     final cachedPath = _videoThumbnailPath(filePath);
     final unprobedPath = _unprobedVideoThumbnailPath(filePath);
     var cachedLowRes = false;
@@ -917,19 +940,22 @@ class AttachmentsService extends GetxService {
     if (useCachedFile) {
       final cachedExists = await File(cachedPath).exists();
       cachedLowRes = cachedExists && await _isLowResThumbnailFile(cachedPath);
+      if (!identical(_videoThumbnailGenerations[filePath], generation)) return null;
       if (cachedExists && !cachedLowRes) return cachedPath;
       unprobedExists = await File(unprobedPath).exists();
+      if (!identical(_videoThumbnailGenerations[filePath], generation)) return null;
       if (unprobedExists && !_reprobedVideoPaths.add(filePath)) {
-        if (cachedLowRes) await File(cachedPath).delete();
+        if (cachedLowRes && File(cachedPath).existsSync()) File(cachedPath).deleteSync();
         return unprobedPath;
       }
     }
 
     final hdr = await _needsHdrToSdr(filePath);
+    if (useCachedFile && !identical(_videoThumbnailGenerations[filePath], generation)) return null;
     if (useCachedFile && hdr == null) {
       _reprobedVideoPaths.add(filePath);
       if (unprobedExists) {
-        if (cachedLowRes) await File(cachedPath).delete();
+        if (cachedLowRes && File(cachedPath).existsSync()) File(cachedPath).deleteSync();
         return unprobedPath;
       }
     }
@@ -938,7 +964,9 @@ class AttachmentsService extends GetxService {
         : hdr == null
             ? unprobedPath
             : cachedPath;
-    final outputPath = useCachedFile ? '$destPath.tmp.${DateTime.now().microsecondsSinceEpoch}' : destPath;
+    final outputPath = useCachedFile
+        ? join(dirname(filePath), '.video-thumbnail-${DateTime.now().microsecondsSinceEpoch}-${_thumbnailTempId++}.tmp')
+        : destPath;
 
     final filter = _thumbnailFilter(hdr: hdr ?? false);
 
@@ -976,15 +1004,26 @@ class AttachmentsService extends GetxService {
       }
       if (!success) {
         if (useCachedFile && await File(outputPath).exists()) await File(outputPath).delete();
-        return unprobedExists ? unprobedPath : (cachedLowRes ? cachedPath : null);
+        if (useCachedFile && !identical(_videoThumbnailGenerations[filePath], generation)) return null;
+        if (useCachedFile && cachedLowRes) {
+          final old = File(cachedPath);
+          if (old.existsSync()) old.deleteSync();
+          PaintingBinding.instance.imageCache.evict(FileImage(old));
+        }
+        return unprobedExists ? unprobedPath : null;
       }
       if (useCachedFile) {
-        await File(outputPath).rename(destPath);
+        if (!identical(_videoThumbnailGenerations[filePath], generation)) {
+          final output = File(outputPath);
+          if (output.existsSync()) output.deleteSync();
+          return null;
+        }
+        File(outputPath).renameSync(destPath);
         PaintingBinding.instance.imageCache.evict(FileImage(File(destPath)));
-        if (destPath == unprobedPath && cachedLowRes) await File(cachedPath).delete();
-        if (destPath == cachedPath && await File(unprobedPath).exists()) {
-          await File(unprobedPath).delete();
-          PaintingBinding.instance.imageCache.evict(FileImage(File(unprobedPath)));
+        if (destPath == unprobedPath && cachedLowRes) {
+          final old = File(cachedPath);
+          if (old.existsSync()) old.deleteSync();
+          PaintingBinding.instance.imageCache.evict(FileImage(old));
         }
       }
       return destPath;
@@ -1320,16 +1359,18 @@ class AttachmentsService extends GetxService {
       imageCache.evict(FileImage(File(path)));
     }
 
-    try {
-      final dir = Directory(attachment.directory);
-      if (!await dir.exists()) return;
-      await for (final entity in dir.list()) {
-        if (entity is File && entity.path.startsWith(prefix)) {
-          imageCache.evict(FileImage(File(entity.path)));
+    final dir = Directory(attachment.directory);
+    if (!await dir.exists()) return;
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.startsWith(prefix)) {
+        imageCache.evict(FileImage(File(entity.path)));
+        try {
           await entity.delete();
+        } on PathNotFoundException {
+          // Another replacement already removed this preview.
         }
       }
-    } catch (_) {}
+    }
   }
 
   /// Returns the path to a downsampled preview file for [attachment]

@@ -478,6 +478,23 @@ void main() {
       expect(rig.completions.single.size, _fullBytes);
     });
 
+    test('a superseded preparation failure is silent and does not stop its replacement', () async {
+      final rig = _Rig();
+      final gate = Completer<void>();
+      rig.attachmentsService.replacementGate = gate;
+      var errors = 0;
+      final first = AttachmentsSvc.redownloadAttachment(rig.attachment, onError: () => errors++);
+      final second = AttachmentsSvc.redownloadAttachment(rig.attachment, onError: () => errors++);
+      rig.attachmentsService.replacementGate = null;
+      gate.completeError(Exception('disk failure'));
+      await first;
+      await second;
+      await rig.until(() => rig.requests.length == 1);
+      expect(errors, 0);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.service.getController(rig.attachment.guid) == null);
+    });
+
     test('failed re-download preparation reports one error, starts no download and frees the queue', () async {
       final rig = _Rig();
       rig.attachmentsService.replacementError = Exception('disk full');

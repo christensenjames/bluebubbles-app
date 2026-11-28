@@ -298,6 +298,9 @@ class AttachmentDownloadController extends GetxController {
     _failed = true;
     _cancelled = replacement == null;
     _replacement = replacement;
+    if (!_fetchStarted && !kIsWeb) {
+      AttachmentDownloader._ownedStagingPaths.remove(_stagingPath(attachment.path));
+    }
     _cancelToken?.cancel('superseded');
     if (replacement != null) {
       replacement._isExplicitDownload |= _isExplicitDownload;
@@ -322,6 +325,9 @@ class AttachmentDownloadController extends GetxController {
     );
 
     await _discardTemp(tempPath);
+    if (tempPath == null && !kIsWeb) {
+      AttachmentDownloader._ownedStagingPaths.remove(_stagingPath(attachment.path));
+    }
 
     state.value = AttachmentDownloadState.error;
     _notifyErrors();
@@ -391,6 +397,7 @@ class AttachmentDownloadController extends GetxController {
     // with a failure that sticks until the widget is disposed ("Failed to display image").
     final savePath = kIsWeb ? null : attachment.path;
     final tempPath = savePath == null ? null : _stagingPath(savePath);
+    if (tempPath != null) AttachmentDownloader._ownedStagingPaths.add(tempPath);
     final Response response;
     _requestedMaxSize = null;
     try {
@@ -427,6 +434,7 @@ class AttachmentDownloadController extends GetxController {
       if (!_repairTried && err is DioException && err.response?.statusCode == 404) {
         _repairTried = true;
         if (await _repairStaleGuid()) {
+          await _discardTemp(tempPath);
           if (_failed) return;
           _fetchStarted = false;
           return fetchAttachment();
@@ -504,6 +512,7 @@ class AttachmentDownloadController extends GetxController {
 
     // Finally, remove the downloader from queue
     AttachmentDownloader._removeFromQueue(this);
+    if (tempPath != null) AttachmentDownloader._ownedStagingPaths.remove(tempPath);
 
     try {
       await _runPostCompletionHandling();
@@ -520,6 +529,7 @@ class AttachmentDownloadController extends GetxController {
     } catch (e, s) {
       Logger.warn("Couldn't delete staging file $path", error: e, trace: s);
     }
+    AttachmentDownloader._ownedStagingPaths.remove(path);
   }
 
   Future<PlatformFile?> _processDownloadedFile(Response response, String? savePath, String? tempPath) async {
