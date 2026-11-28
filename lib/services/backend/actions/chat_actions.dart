@@ -581,6 +581,7 @@ class ChatActions {
 
   static Future<Map<String, dynamic>> bulkSyncChats(dynamic data) async {
     final chatsData = (data['chatsData'] as List).cast<Map<String, dynamic>>();
+    final applyChatNames = data['applyChatNames'] as bool? ?? true;
     final inputChats = chatsData.map((e) => Chat.fromMap(e)).toList();
 
     // Tracks handles that did not exist in the DB before this sync.
@@ -697,7 +698,7 @@ class ChatActions {
         // changes originating on the server (e.g. a group name change) are
         // persisted.  User-preference fields are intentionally left alone.
         if (existing != null) {
-          if (!chatToSave.lockChatName) {
+          if (applyChatNames && !chatToSave.lockChatName) {
             chatToSave.displayName = inputChat.displayName;
           }
           chatToSave.spamVerdict = inputChat.spamVerdict;

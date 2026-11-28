@@ -25,6 +25,7 @@ class SyncActions {
 
     final chatData = data['chatData'] as Map<String, dynamic>?;
     final messagesData = (data['messagesData'] as List).cast<Map<String, dynamic>>();
+    final applyChatNames = data['applyChatNames'] as bool? ?? true;
 
     // -------------------------------------------------------------------------
     // Pre-transaction: collect all unique handle maps and format addresses.
@@ -92,7 +93,7 @@ class SyncActions {
       final attachmentBox = Database.attachments;
 
       // Step 1 – Sync chats → Map<chatGuid, Chat>
-      final chatsMap = _syncChatsInTx(chatDataByGuid, handlesMap, chatBox);
+      final chatsMap = _syncChatsInTx(chatDataByGuid, handlesMap, chatBox, applyChatNames);
 
       // Step 2 – Sync messages → (savedMessages, messagesByGuid)
       final (savedMessages, messagesByGuid) =
@@ -173,6 +174,7 @@ class SyncActions {
     Map<String, Map<String, dynamic>> chatDataByGuid,
     Map<String, Handle> handlesMap,
     Box<Chat> chatBox,
+    bool applyChatNames,
   ) {
     if (chatDataByGuid.isEmpty) return {};
 
@@ -195,7 +197,7 @@ class SyncActions {
       final chatToSave = existing ?? inputChat;
 
       if (existing != null) {
-        if (inputChat.displayName != null && inputChat.displayName!.isNotEmpty) {
+        if (applyChatNames && inputChat.displayName != null && inputChat.displayName!.isNotEmpty) {
           chatToSave.displayName = inputChat.displayName;
         }
         chatToSave.chatIdentifier ??= inputChat.chatIdentifier;

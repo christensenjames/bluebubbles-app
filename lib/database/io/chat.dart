@@ -791,12 +791,13 @@ class Chat {
     return chats;
   }
 
-  static Future<List<Chat>> bulkSyncChats(List<Chat> chats) async {
+  static Future<List<Chat>> bulkSyncChats(List<Chat> chats, {bool applyChatNames = true}) async {
     if (kIsWeb) throw Exception("Web does not support saving chats!");
     if (chats.isEmpty) return [];
 
     return (await ChatInterface.bulkSyncChats(
       chatsData: chats.map((e) => e.toMap()).toList(),
+      applyChatNames: applyChatNames,
     ))
         .chats;
   }

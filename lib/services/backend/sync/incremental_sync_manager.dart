@@ -375,9 +375,6 @@ class IncrementalSyncManager extends SyncManager {
     for (var msgData in messages) {
       // A historical changes-only replay must not import previously unsynced history.
       if (!includeNewMessages && Message.findOne(guid: msgData['guid'] as String?) == null) continue;
-      if (!isNewMessagePass && msgData['itemType'] == 3 && (msgData['groupActionType'] as int? ?? 0) > 0) {
-        continue;
-      }
       for (var chat in msgData['chats']) {
         if (_syncingV2 && !_messageDeduplicator.shouldSync(chat['guid'] as String, msgData as Map<String, dynamic>)) {
           continue;
@@ -475,8 +472,7 @@ class IncrementalSyncManager extends SyncManager {
       }
     }
 
-    // Change pages must not apply stale chat metadata through the chat bulk sync.
-    List<Chat> theChats = isNewMessagePass ? await Chat.bulkSyncChats(chatCache.values.toList()) : [];
+    List<Chat> theChats = await Chat.bulkSyncChats(chatCache.values.toList(), applyChatNames: isNewMessagePass);
 
     // Merge synced chats back into cache
     for (var chat in theChats) {
@@ -507,19 +503,9 @@ class IncrementalSyncManager extends SyncManager {
       if (messagesToWrite.kept.isEmpty) continue;
 
       final syncResult = await SyncInterface.bulkSyncData(
-        chatData: isNewMessagePass ? theChat.toMap() : (theChat.toMap()..['displayName'] = null),
-        messagesData: isNewMessagePass
-            ? messagesToWrite.kept
-            : [
-                for (final message in messagesToWrite.kept)
-                  {
-                    ...message,
-                    'chats': [
-                      for (final chat in message['chats'] as List)
-                        {...Map<String, dynamic>.from(chat as Map), 'displayName': null},
-                    ],
-                  },
-              ],
+        chatData: theChat.toMap(),
+        messagesData: messagesToWrite.kept,
+        applyChatNames: isNewMessagePass,
       );
       if (!isNewMessagePass) {
         for (final chat in syncResult.chats) {
@@ -613,7 +599,9 @@ class IncrementalSyncManager extends SyncManager {
     // Use addChat for chats we haven't seen locally yet — updateChat is a no-op
     // when no ChatState exists, which leaves brand-new chats invisible in the
     // list (and their latestMessage unset) until the app restarts.
-    for (var chat in syncedChats.values) {
+    for (final syncedChat in syncedChats.values) {
+      final chat = Chat.findOne(guid: syncedChat.guid);
+      if (chat == null) continue;
       _emitProgress();
       if (ChatsSvc.getChatState(chat.guid) == null) {
         await ChatsSvc.addChat(chat, immediate: true);

@@ -1,6 +1,7 @@
 import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/backend/actions/chat_actions.dart';
+import 'package:bluebubbles/services/backend/actions/sync_actions.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../helpers/test_database.dart';
@@ -25,6 +26,35 @@ void main() {
     chat.dbOnlyLatestMessageDate = message.dateCreated;
     Database.chats.put(chat);
   }
+
+  test('bulk sync preserves existing names on change passes but names new chats', () async {
+    final existing = saveChat(Chat(guid: 'existing', displayName: 'Local name'));
+    await ChatActions.bulkSyncChats({
+      'chatsData': [
+        Chat(guid: 'existing', displayName: 'Old name').toMap(),
+        Chat(guid: 'new', displayName: 'New name').toMap(),
+      ],
+      'applyChatNames': false,
+    });
+    expect(Database.chats.get(existing.id!)!.displayName, 'Local name');
+    expect(Chat.findOne(guid: 'new')!.displayName, 'New name');
+  });
+
+  test('message bulk sync preserves existing names and names new chats on change passes', () async {
+    final existing = saveChat(Chat(guid: 'existing', displayName: 'Local name'));
+    for (final chat in [
+      Chat(guid: 'existing', displayName: 'Old name'),
+      Chat(guid: 'new', displayName: 'New name'),
+    ]) {
+      await SyncActions.bulkSyncData({
+        'chatData': chat.toMap(),
+        'messagesData': <Map<String, dynamic>>[],
+        'applyChatNames': false,
+      });
+    }
+    expect(Database.chats.get(existing.id!)!.displayName, 'Local name');
+    expect(Chat.findOne(guid: 'new')!.displayName, 'New name');
+  });
 
   test('moves messages and copies settings and newer preview', () async {
     final legacy = saveChat(Chat(

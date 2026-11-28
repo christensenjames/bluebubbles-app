@@ -12,10 +12,12 @@ class SyncInterface {
   static Future<({List<Message> messages, List<Chat> chats})> bulkSyncData({
     Map<String, dynamic>? chatData,
     required List<Map<String, dynamic>> messagesData,
+    bool applyChatNames = true,
   }) async {
     final data = {
       'chatData': chatData,
       'messagesData': messagesData,
+      'applyChatNames': applyChatNames,
     };
 
     late Map<String, dynamic> result;

@@ -497,7 +497,7 @@ class Chat {
     throw Exception("Use socket to get chats on Web!");
   }
 
-  static Future<List<Chat>> bulkSyncChats(List<Chat> chats) async {
+  static Future<List<Chat>> bulkSyncChats(List<Chat> chats, {bool applyChatNames = true}) async {
     return chats;
   }
 

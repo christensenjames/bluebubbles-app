@@ -233,9 +233,10 @@ class ChatInterface {
   }
 
   static Future<({List<Chat> chats, List<int> affectedHandleIds})> bulkSyncChats(
-      {required List<Map<String, dynamic>> chatsData}) async {
+      {required List<Map<String, dynamic>> chatsData, bool applyChatNames = true}) async {
     final data = {
       'chatsData': chatsData,
+      'applyChatNames': applyChatNames,
     };
 
     late List<int> chatIds;
