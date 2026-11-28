@@ -723,7 +723,11 @@ class AttachmentsService extends GetxService {
 
       for (final path in pathsToDelete) {
         final file = File(path);
-        if (await file.exists()) await file.delete();
+        try {
+          if (await file.exists()) await file.delete();
+        } on PathNotFoundException {
+          // The file can disappear between the existence check and deletion.
+        }
       }
       await deleteImagePreviews(attachment);
 
@@ -839,12 +843,10 @@ class AttachmentsService extends GetxService {
   static String _videoThumbnailPath(String filePath) => "$filePath.v2.thumbnail";
   static String _unprobedVideoThumbnailPath(String filePath) => "$filePath.v2.unprobed";
   static final _reprobedVideoPaths = <String>{};
-  static final _videoThumbnailFlights = <String, Future<String?>>{};
-  static final _videoThumbnailGenerations = <String, Object>{};
+  static final _videoThumbnailFlights = <String, ({Object token, Future<String?> future})>{};
   static int _thumbnailTempId = 0;
 
   void invalidateVideoThumbnail(String filePath) {
-    _videoThumbnailGenerations.remove(filePath);
     _videoThumbnailFlights.remove(filePath);
     _reprobedVideoPaths.remove(filePath);
   }
@@ -919,15 +921,13 @@ class AttachmentsService extends GetxService {
   Future<String?> getVideoThumbnail(String filePath, {bool useCachedFile = true}) {
     if (!useCachedFile) return _generateVideoThumbnail(filePath, useCachedFile: false);
     final existing = _videoThumbnailFlights[filePath];
-    if (existing != null) return existing;
+    if (existing != null) return existing.future;
     final generation = Object();
-    _videoThumbnailGenerations[filePath] = generation;
     final future = _generateVideoThumbnail(filePath, useCachedFile: true, generation: generation);
-    _videoThumbnailFlights[filePath] = future;
+    _videoThumbnailFlights[filePath] = (token: generation, future: future);
     return future.whenComplete(() {
-      if (identical(_videoThumbnailFlights[filePath], future)) {
+      if (identical(_videoThumbnailFlights[filePath]?.future, future)) {
         _videoThumbnailFlights.remove(filePath);
-        _videoThumbnailGenerations.remove(filePath);
       }
     });
   }
@@ -940,10 +940,10 @@ class AttachmentsService extends GetxService {
     if (useCachedFile) {
       final cachedExists = await File(cachedPath).exists();
       cachedLowRes = cachedExists && await _isLowResThumbnailFile(cachedPath);
-      if (!identical(_videoThumbnailGenerations[filePath], generation)) return null;
+      if (!identical(_videoThumbnailFlights[filePath]?.token, generation)) return null;
       if (cachedExists && !cachedLowRes) return cachedPath;
       unprobedExists = await File(unprobedPath).exists();
-      if (!identical(_videoThumbnailGenerations[filePath], generation)) return null;
+      if (!identical(_videoThumbnailFlights[filePath]?.token, generation)) return null;
       if (unprobedExists && !_reprobedVideoPaths.add(filePath)) {
         if (cachedLowRes && File(cachedPath).existsSync()) File(cachedPath).deleteSync();
         return unprobedPath;
@@ -951,7 +951,7 @@ class AttachmentsService extends GetxService {
     }
 
     final hdr = await _needsHdrToSdr(filePath);
-    if (useCachedFile && !identical(_videoThumbnailGenerations[filePath], generation)) return null;
+    if (useCachedFile && !identical(_videoThumbnailFlights[filePath]?.token, generation)) return null;
     if (useCachedFile && hdr == null) {
       _reprobedVideoPaths.add(filePath);
       if (unprobedExists) {
@@ -1004,7 +1004,7 @@ class AttachmentsService extends GetxService {
       }
       if (!success) {
         if (useCachedFile && await File(outputPath).exists()) await File(outputPath).delete();
-        if (useCachedFile && !identical(_videoThumbnailGenerations[filePath], generation)) return null;
+        if (useCachedFile && !identical(_videoThumbnailFlights[filePath]?.token, generation)) return null;
         if (useCachedFile && cachedLowRes) {
           final old = File(cachedPath);
           if (old.existsSync()) old.deleteSync();
@@ -1013,7 +1013,7 @@ class AttachmentsService extends GetxService {
         return unprobedExists ? unprobedPath : null;
       }
       if (useCachedFile) {
-        if (!identical(_videoThumbnailGenerations[filePath], generation)) {
+        if (!identical(_videoThumbnailFlights[filePath]?.token, generation)) {
           final output = File(outputPath);
           if (output.existsSync()) output.deleteSync();
           return null;
@@ -1367,7 +1367,7 @@ class AttachmentsService extends GetxService {
         try {
           await entity.delete();
         } on PathNotFoundException {
-          // Another replacement already removed this preview.
+          // A preview can disappear between listing and deletion.
         }
       }
     }

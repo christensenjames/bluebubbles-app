@@ -298,7 +298,7 @@ class AttachmentDownloadController extends GetxController {
     _failed = true;
     _cancelled = replacement == null;
     _replacement = replacement;
-    if (!_fetchStarted && !kIsWeb) {
+    if (!_fetchStarted) {
       AttachmentDownloader._ownedStagingPaths.remove(_stagingPath(attachment.path));
     }
     _cancelToken?.cancel('superseded');
@@ -325,7 +325,7 @@ class AttachmentDownloadController extends GetxController {
     );
 
     await _discardTemp(tempPath);
-    if (tempPath == null && !kIsWeb) {
+    if (tempPath == null) {
       AttachmentDownloader._ownedStagingPaths.remove(_stagingPath(attachment.path));
     }
 

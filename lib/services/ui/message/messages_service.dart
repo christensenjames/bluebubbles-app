@@ -36,8 +36,9 @@ Future<void> redownloadAttachmentFromViewer(Attachment attachment,
   }
   try {
     await AttachmentsSvc.redownloadAttachment(attachment, onComplete: onComplete, onError: onError);
-  } catch (_) {
+  } catch (e, s) {
     // Preparation failures have already been reported by the download controller.
+    Logger.error('redownloadAttachment failed for ${attachment.guid}', error: e, trace: s, tag: 'MessagesService');
   }
 }
 
