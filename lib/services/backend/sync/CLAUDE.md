@@ -47,7 +47,9 @@ IDLE → IN_PROGRESS → COMPLETED_SUCCESS
 
 ## Platform Notes
 - Desktop (Windows): `full_sync_manager.dart` updates the taskbar progress bar during sync
-- Incremental sync is resumable — markers saved to prefs so a crash mid-sync can continue
+- Incremental sync is not resumable: markers are saved only in `complete()`, after every page has synced. A sync
+  that fails or is killed partway restarts from the same markers.
+  `SyncInterface.performIncrementalSync` sends with no task timeout, so only the per-request HTTP timeout bounds it.
 
 ## Triggering a Sync
 Call through `SyncService`, not individual managers directly.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-27 — Long incremental syncs are no longer killed after 5 minutes
+
+- **Sync:** an incremental sync that ran past 5 minutes was cut off and its isolate killed before
+  the sync markers were saved, so the next attempt started over from the same place and hit the
+  same limit. It now runs with no overall time limit, and each server request keeps its own timeout.
+
 ## 2026-11-25 — Back shows the chat list again on phones
 
 - **Navigation (phone layout):** upstream v2.1.6 moved chats and Settings pages into the split
