@@ -85,6 +85,10 @@
   pages, not per page.
 - No test reaches either rule: both sit inside `IncrementalSyncManager.syncMessages`, which needs the server API
   service and settings registered in GetIt, and the test helpers register only the logger.
+## 2026-11-27 — Sent message confirmation
+
+- **Sending:** when a socket or push copy arrives before the HTTP confirmation, an equally recent
+  HTTP copy can now fill missing formatting and other push-omitted fields in the saved message.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

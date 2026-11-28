@@ -21,11 +21,15 @@ class MessageInterface {
     return results;
   }
 
-  static Future<Message> replaceMessage(
-      {required String? oldGuid, required Map<String, dynamic> newMessageData}) async {
+  static Future<Message> replaceMessage({
+    required String? oldGuid,
+    required Map<String, dynamic> newMessageData,
+    bool onlyIfShouldReplace = false,
+  }) async {
     final data = {
       'oldGuid': oldGuid,
       'newMessageData': newMessageData,
+      'onlyIfShouldReplace': onlyIfShouldReplace,
     };
 
     late int messageId;

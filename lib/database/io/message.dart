@@ -439,12 +439,13 @@ class Message {
   }
 
   /// Replace a temp message with the message from the server
-  static Future<Message> replaceMessage(String? oldGuid, Message newMessage) async {
+  static Future<Message> replaceMessage(String? oldGuid, Message newMessage, {bool onlyIfShouldReplace = false}) async {
     if (kIsWeb) throw Exception("Web does not support replacing messages!");
 
     return await MessageInterface.replaceMessage(
       oldGuid: oldGuid,
       newMessageData: newMessage.toMap(),
+      onlyIfShouldReplace: onlyIfShouldReplace,
     );
   }
 
@@ -1116,6 +1117,9 @@ class Message {
 
     return false;
   }
+
+  bool shouldReplace(Message stored) =>
+      isNewerThan(stored) || (!stored.isNewerThan(this) && fillsGapsIn(stored));
 
   /// Takes [incoming]'s values for the fields a push copy can leave out (the server trims it to fit FCM's 4KB limit),
   /// keeping this message's own where [incoming] has none. Every merge of an incoming copy into a stored one goes

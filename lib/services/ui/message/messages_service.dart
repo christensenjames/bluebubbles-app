@@ -945,7 +945,7 @@ class MessagesService extends GetxController {
     if (incomingSummaryInfo.isNotEmpty) updated.messageSummaryInfo = incomingSummaryInfo;
     if (incomingPayloadData != null) updated.payloadData = incomingPayloadData;
     if (incomingDateEdited != null) updated.dateEdited = incomingDateEdited;
-    struct.removeMessage(oldGuid ?? updated.guid!);
+    struct.removeMessage(toUpdate.guid!, preserveThread: toUpdate.guid == updated.guid);
     struct.removeAttachments(toUpdate.dbAttachments.map((e) => e.guid!));
     struct.addMessages([updated]);
     // Our own turn arrives here, as the swap from its temp GUID, rather than as a new message
@@ -959,20 +959,26 @@ class MessagesService extends GetxController {
     messageState ??= messageStates[updated.guid!];
 
     if (messageState != null) {
+      final guidChanged = oldGuid != null && oldGuid != updated.guid;
+      const deepEquality = DeepCollectionEquality();
+      final needsRebuild = !guidChanged &&
+          (updated.dateEdited != previousDateEdited ||
+              updated.dateDeleted != previousDateDeleted ||
+              (!listEquals(toUpdate.attributedBody, updated.attributedBody) &&
+                  !deepEquality.equals(
+                      toUpdate.attributedBody.map((e) => e.toMap()), updated.attributedBody.map((e) => e.toMap()))) ||
+              (!listEquals(toUpdate.messageSummaryInfo, updated.messageSummaryInfo) &&
+                  !deepEquality.equals(toUpdate.messageSummaryInfo.map((e) => e.toJson()),
+                      updated.messageSummaryInfo.map((e) => e.toJson()))));
       messageState.updateFromMessage(updated);
       Logger.debug("Updated MessageState for message ${updated.guid}", tag: "MessageState");
 
-      // If dateEdited changed, messageSummaryInfo has new edit/retraction data.
-      // Force-rebuild parts so isUnsent flags and edit history reflect the update.
-      // This mirrors the `hasEdited` check in MessageState.updateMessage (web path).
-      // Compare against previousDateEdited (snapshotted above) rather than
-      // toUpdate.dateEdited — updateFromMessage() just mutated toUpdate in place.
-      if (updated.dateEdited != previousDateEdited || updated.dateDeleted != previousDateDeleted) {
+      if (needsRebuild) {
         messageState.buildMessageParts(force: true);
       }
 
       // If guid changed (temp -> real), update the map
-      if (oldGuid != null && oldGuid != updated.guid) {
+      if (guidChanged) {
         messageStates.remove(oldGuid);
         if (updated.guid != null) {
           messageStates[updated.guid!] = messageState;

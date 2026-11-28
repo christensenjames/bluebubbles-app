@@ -680,9 +680,7 @@ class IncomingMessageHandler {
       // take a replaced turn back to type 2 doesn't count.
       final relinkedType = AppSessionTypes.mergedType(alreadyPresent.balloonBundleId,
           alreadyPresent.associatedMessageType, replacement.associatedMessageType);
-      // An equally recent copy replaces it too when it has fields the stored one lacks (a push copy saved first).
-      if ((!alreadyPresent.isNewerThan(replacement) && replacement.fillsGapsIn(alreadyPresent)) ||
-          replacement.isNewerThan(alreadyPresent) ||
+      if (replacement.shouldReplace(alreadyPresent) ||
           relinkedType != alreadyPresent.associatedMessageType ||
           (relinkedType == replacement.associatedMessageType &&
               replacement.associatedMessageGuid != alreadyPresent.associatedMessageGuid)) {
