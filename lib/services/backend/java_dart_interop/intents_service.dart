@@ -58,6 +58,39 @@ class IntentsService {
     await sub.cancel();
   }
 
+  /// Whether [path] (already canonical) is inside one of the app's private data [privateRoots].
+  ///
+  /// The native side copies `content://` shares into `shared_*` folders directly under the cache directory
+  /// ([allowedShareCache]); those copies are the only private-root files a share may point at.
+  static bool isPrivateAppFile(String path, List<String> privateRoots, String allowedShareCache) {
+    final normalized = normalize(path);
+    if (!privateRoots.any((root) => isWithin(normalize(root), normalized))) return false;
+
+    final cache = normalize(allowedShareCache);
+    if (!isWithin(cache, normalized)) return true;
+    return !split(relative(normalized, from: cache)).first.startsWith("shared_");
+  }
+
+  /// Symlink-free absolute form of [path]; a file that does not exist is only normalized.
+  static String _canonicalPath(String path) {
+    try {
+      return File(path).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return normalize(File(path).absolute.path);
+    }
+  }
+
+  /// The app data directory under both of its Android names, each also in resolved form.
+  static List<String> _privateRoots() {
+    final packageName = FilesystemSvc.packageInfo.packageName;
+    final roots = {
+      FilesystemSvc.appDocDir.parent.path,
+      "/data/data/$packageName",
+      "/data/user/0/$packageName",
+    };
+    return {...roots, ...roots.map(_canonicalPath)}.toList();
+  }
+
   /// Android keeps the bubble's engine for the next bubble, which must not start on this chat.
   ///
   /// The chat is closed as well as popped: the bubble's header back button leaves it active, and the next
@@ -92,6 +125,8 @@ class IntentsService {
         final files = <PlatformFile>[];
         final data = intent.extra?["android.intent.extra.STREAM"];
         final uris = data == null ? const [] : (data is List ? data : [data.toString()]);
+        final privateRoots = _privateRoots();
+        final shareCache = _canonicalPath(FilesystemSvc.sysTempPath);
         for (final uri in uris) {
           if (uri is! String) {
             Logger.warn("Unreadable shared STREAM entry $uri", tag: "IntentsService");
@@ -101,6 +136,11 @@ class IntentsService {
             final path = await MethodChannelSvc.actions.getContentUriPath(uri: uri);
             if (path == null) {
               Logger.warn("Could not resolve path for shared URI $uri", tag: "IntentsService");
+              continue;
+            }
+            if (isPrivateAppFile(_canonicalPath(path), privateRoots, shareCache)) {
+              Logger.warn("Refusing to attach the app's own private file from shared URI $uri",
+                  tag: "IntentsService");
               continue;
             }
             final bytes = await File(path).readAsBytes();
