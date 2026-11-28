@@ -93,6 +93,7 @@
 
 - **Sending:** when a socket or push copy arrives before the HTTP confirmation, an equally recent
   HTTP copy can now fill missing formatting and other push-omitted fields in the saved message.
+
 ## 2026-11-27 — Full-resolution attachment downloads
 
 - **Attachments:** user-requested downloads, re-downloads, saves and shares fetch the original even
@@ -102,9 +103,11 @@
   Re-downloads preserve waiting exports, canceled downloads release the queue, and explicit saves
   avoid duplicate auto-saves. Saves and shares use the original bytes, not display conversions;
   a server response still marked resized is reported as a failed original download.
+
 ## 2026-11-27 — Chat statistics tiles fit larger text
 
 - Chat statistics tiles now have room for their labels and captions at larger text sizes.
+
 ## 2026-11-27 — Avatar initials and chat headers
 
 - Avatar initials now include letters from non-English names.
