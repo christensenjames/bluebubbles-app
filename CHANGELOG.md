@@ -1,13 +1,16 @@
 # Changelog
 
-## 2026-11-27 — Server password kept out of socket errors
+## 2026-11-27 — Server password kept out of logs and error text
 
+- **Logs:** the log printer now replaces every `guid=` (or percent-encoded `guid%3D`) value with `guid=***`
+  in each entry, message, error and stack trace alike, so the console, the log files, the live log view
+  and the exported logs never hold the server password from a request URL.
 - **Socket:** when a proxy answered without upgrading to WebSocket, the error held the full URL with
-  `guid=<server password>`, which showed in the connection error text and exported logs. Every
-  `guid=` value in a socket error is now replaced with `guid=***` before it is shown or logged.
-- **HTTP:** the same `guid=` masking now covers the server-request errors that are logged or shown
-  (request failures, attachment downloads, subscription and FCM checks, a failed send's message), since
-  dart:io's `HttpException` text and dio's wrapper carry the request URL.
+  `guid=<server password>`, which showed in the connection error text. The same masking now applies to
+  that text.
+- **HTTP:** the error a failed server request hands back has its message and its `HttpException` URL
+  cleaned. The error text built from a non-JSON error body, a failed send's message text and the FCM
+  registration error shown on screen are masked too, and that error text no longer includes the FCM token.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

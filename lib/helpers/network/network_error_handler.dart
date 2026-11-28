@@ -13,7 +13,7 @@ int? httpStatusCodeOf(Object? error) {
   return null;
 }
 
-final RegExp _passwordPattern = RegExp(r'guid=[^&#\s"]*', caseSensitive: false);
+final RegExp _passwordPattern = RegExp(r'guid(?:=|%3D)[^&#\s"]*', caseSensitive: false);
 
 /// The server password travels as the `guid` query parameter, and dart:io and dio errors can echo the request URL.
 String redactPassword(String text) => text.replaceAll(_passwordPattern, 'guid=***');

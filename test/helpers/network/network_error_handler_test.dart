@@ -27,6 +27,15 @@ void main() {
       );
     });
 
+    test('redacts a guid inside a percent-encoded nested URL', () {
+      expect(
+        redactPassword('https://proxy.example/login?rd=https%3A%2F%2Fhost.example%2Fapi%3Fguid%3Dsecret&x=1'),
+        'https://proxy.example/login?rd=https%3A%2F%2Fhost.example%2Fapi%3Fguid=***&x=1',
+      );
+      expect(redactPassword('%3Fguid%3Dsecret'), '%3Fguid=***');
+      expect(redactPassword('%3FGUID%3Dsecret'), '%3Fguid=***');
+    });
+
     test('stops at a fragment, whitespace, or double quote', () {
       expect(redactPassword('/?guid=secret#frag'), '/?guid=***#frag');
       expect(redactPassword('/?guid=secret was rejected'), '/?guid=*** was rejected');

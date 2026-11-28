@@ -91,8 +91,7 @@ class NetworkTasks {
 
       setOriginOverride(await _probeAddresses(candidates, port));
     } catch (e) {
-      Logger.warn('Could not fetch server info for localhost detection: ${redactPassword(e.toString())}',
-          tag: 'NetworkTasks');
+      Logger.warn('Could not fetch server info for localhost detection: $e', tag: 'NetworkTasks');
     }
 
     if (HttpSvc.originOverride != null) {

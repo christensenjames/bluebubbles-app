@@ -606,7 +606,7 @@ class SocketService {
         Logger.debug(tag: _tag, "Server URL unchanged — leaving socket.io to keep retrying");
       }
     } catch (e, stack) {
-      Logger.warn("Failed to check for a new server URL", error: redactPassword(e.toString()), trace: stack, tag: _tag);
+      Logger.warn("Failed to check for a new server URL", error: e, trace: stack, tag: _tag);
       // A timeout can land after the persisted URL or the override already changed.
       rebuild = _socketGaveUp || serverAddress != _dialedOrigin;
     } finally {
@@ -785,7 +785,7 @@ class SocketService {
     _logSocketError(
       signature: '${e.address?.host ?? ''}|${e.osError?.errorCode ?? ''}|$msg',
       message: "Socket exception: ${lastError.value}",
-      error: redactPassword(e.toString()),
+      error: e,
     );
   }
 

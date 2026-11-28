@@ -284,12 +284,12 @@ class ApiInterceptor extends Interceptor {
       ..removeWhere((key, _) => const {"guid", "password", "token", "access_token"}.contains(key));
 
     // Make a nice log of what failed
-    Logger.error(redactPassword("""Failed Request: [${err.requestOptions.method}] ${err.requestOptions.path}
+    Logger.error("""Failed Request: [${err.requestOptions.method}] ${err.requestOptions.path}
   -> Error: ${err.error ?? 'No Error'}
   -> Request Params: ${params.toString()}
   -> Request Data: ${err.requestOptions.data ?? 'No Data'}
   -> Response Status: ${err.response?.statusCode ?? 'No Response'}
-  -> Response Data: ${err.response?.data ?? 'No Data'}"""), tag: "HTTP Service");
+  -> Response Data: ${err.response?.data ?? 'No Data'}""", tag: "HTTP Service");
 
     // The rewrites below synthesize the BlueBubbles server's JSON error
     // envelope, which only makes sense for a request that asked for JSON.
@@ -304,7 +304,7 @@ class ApiInterceptor extends Interceptor {
     // Non-JSON requests get the untouched DioException instead, so callers see
     // what actually went wrong.
     if (err.requestOptions.responseType != ResponseType.json) {
-      return super.onError(err, handler);
+      return super.onError(_withoutPassword(err), handler);
     }
 
     // `message` is what consumers actually read off these envelopes
@@ -335,6 +335,18 @@ class ApiInterceptor extends Interceptor {
         }
       }, requestOptions: err.requestOptions, statusCode: 500));
     }
-    return super.onError(err, handler);
+    return super.onError(_withoutPassword(err), handler);
   }
+}
+
+/// Callers log and show a failed request's error, and dart:io's [HttpException] carries the request URL.
+DioException _withoutPassword(DioException err) {
+  final cause = err.error;
+  Object? cleanCause = cause;
+  if (cause is HttpException && cause.uri != null) {
+    final uri = cause.uri.toString();
+    final cleanUri = redactPassword(uri);
+    if (cleanUri != uri) cleanCause = HttpException(redactPassword(cause.message), uri: Uri.parse(cleanUri));
+  }
+  return err.copyWith(message: err.message == null ? null : redactPassword(err.message!), error: cleanCause);
 }
