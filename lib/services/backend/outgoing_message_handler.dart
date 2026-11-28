@@ -1511,17 +1511,7 @@ class OutgoingMessageHandler {
 
   // ── DB helpers ──────────────────────────────────────────────────────────
 
-  /// Replaces the temp message record ([existingGuid]) with [replacement] in
-  /// the DB and notifies [MessagesService] so the UI bubble transitions.
-  ///
-  /// Handles the parallel-delivery race where [IncomingMessageHandler] may
-  /// have already processed the socket echo:
-  ///
-  /// * If [replacement.guid] is already in the DB (socket beat HTTP): update
-  ///   the existing record if [replacement] is newer or fills gaps, clean up the stale temp,
-  ///   and update the controller.
-  /// * Otherwise: call [Message.replaceMessage] to rename the temp record to
-  ///   the real GUID.
+  // Recheck freshness in the write transaction because the socket can update the row after the lookup.
   Future<void> _matchMessageWithExisting(
     Chat chat,
     String existingGuid,
@@ -1541,28 +1531,34 @@ class OutgoingMessageHandler {
           updatedMessage = true;
         } catch (ex, st) {
           Logger.warn(
-              'Unable to replace message with GUID, "${replacement.guid}". The socket likely confirmed the message first.',
+              'Unable to reconcile message with GUID "${replacement.guid}".',
               error: ex,
               trace: st,
               tag: _tag);
         }
       }
 
-      // Clean up the stale temp record if it's distinct from the real one.
+      var removedTemp = false;
       if (existingGuid != replacement.guid) {
         final stale = Message.findOne(guid: existingGuid);
         if (stale != null) {
           await Message.delete(stale.guid!);
-          if (Get.isRegistered<MessagesService>(tag: chat.guid)) {
-            // The socket's copy is already on screen under the real GUID, so the placeholder is removed rather than
-            // renamed into a second bubble
-            MessagesSvc(chat.guid).removeMessage(stale);
-            updatedMessage = true;
-          }
+          removedTemp = true;
         }
-      } else {}
-      if (updatedMessage && Get.isRegistered<MessagesService>(tag: chat.guid)) {
-        MessagesSvc(chat.guid).updateMessage(_confirmedMessage);
+      }
+      _confirmedMessage = Message.findOne(guid: replacement.guid) ?? _confirmedMessage;
+      if (Get.isRegistered<MessagesService>(tag: chat.guid)) {
+        final service = MessagesSvc(chat.guid);
+        final temp = existingGuid == replacement.guid ? null : service.struct.getMessage(existingGuid);
+        if (temp != null && service.struct.getMessage(replacement.guid!) == null) {
+          service.updateMessage(_confirmedMessage, oldGuid: existingGuid);
+        } else {
+          if (temp != null) {
+            service.removeMessage(temp);
+            removedTemp = true;
+          }
+          if (updatedMessage || removedTemp) service.updateMessage(_confirmedMessage);
+        }
       }
     } else {
       _confirmedMessage = await swapOutgoingMessage(chat, existingGuid, replacement);

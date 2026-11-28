@@ -55,15 +55,31 @@ void main() {
     final state = service.messageStates['message']!;
     expect(state.parts.single.isUnsent, isFalse);
 
-    service.updateMessage(Message(
-      guid: 'message',
-      text: 'hello',
-      dateCreated: created,
-      messageSummaryInfo: [
-        MessageSummaryInfo(retractedParts: [0], editedContent: {}, originalTextRange: {}, editedParts: []),
-      ],
-    ));
+    Message replacement() => Message(
+          guid: 'message',
+          text: 'hello',
+          dateCreated: created,
+          messageSummaryInfo: [
+            MessageSummaryInfo(retractedParts: [0], editedContent: {}, originalTextRange: {}, editedParts: []),
+          ],
+        );
+    service.updateMessage(replacement());
 
     expect(state.parts.single.isUnsent, isTrue);
+    final part = state.parts.single;
+    service.updateMessage(replacement());
+    expect(identical(state.parts.single, part), isTrue);
+  });
+
+  test('same-guid update keeps loaded replies', () {
+    final parent = Message(guid: 'parent', text: 'hello');
+    final service = serviceFor(parent);
+    final reply = Message(guid: 'reply', text: 'reply', threadOriginatorGuid: 'parent', threadOriginatorPart: '0:0');
+    service.struct.addMessages([reply]);
+
+    service.updateMessage(Message(guid: 'parent', text: 'hello', country: 'US'));
+
+    expect(service.struct.threads('parent', 0, returnOriginator: false).map((m) => m.guid), ['reply']);
+    expect(service.struct.getThreadOriginator('parent'), same(service.struct.getMessage('parent')));
   });
 }

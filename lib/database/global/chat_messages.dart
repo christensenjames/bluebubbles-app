@@ -54,10 +54,10 @@ class ChatMessages {
     }
   }
 
-  void removeMessage(String guid) {
+  void removeMessage(String guid, {bool preserveThread = false}) {
     _messages.remove(guid);
     _reactions.remove(guid);
-    final result = _threads.remove(guid);
+    final result = preserveThread ? null : _threads.remove(guid);
     if (result == null) {
       for (Map element in _threads.values) {
         element.remove(guid);
