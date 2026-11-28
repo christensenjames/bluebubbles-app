@@ -55,7 +55,7 @@ class FirebaseDatabaseService extends GetxService {
         await SettingsSvc.saveFCMData(newData);
       }
     } catch (e, s) {
-      Logger.error("Failed to fetch Firebase Config!", error: e, trace: s);
+      Logger.error("Failed to fetch Firebase Config!", error: redactPassword(e.toString()), trace: s);
       if (e is Response && e.statusCode == 404) {
         await FCMData.deleteFcmData();
       }

@@ -1,4 +1,5 @@
 import 'package:bluebubbles/helpers/ui/ui_helpers.dart';
+import 'package:bluebubbles/helpers/network/network_error_handler.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/services/network/api/attachment_api.dart';
@@ -283,12 +284,12 @@ class ApiInterceptor extends Interceptor {
       ..removeWhere((key, _) => const {"guid", "password", "token", "access_token"}.contains(key));
 
     // Make a nice log of what failed
-    Logger.error("""Failed Request: [${err.requestOptions.method}] ${err.requestOptions.path}
+    Logger.error(redactPassword("""Failed Request: [${err.requestOptions.method}] ${err.requestOptions.path}
   -> Error: ${err.error ?? 'No Error'}
   -> Request Params: ${params.toString()}
   -> Request Data: ${err.requestOptions.data ?? 'No Data'}
   -> Response Status: ${err.response?.statusCode ?? 'No Response'}
-  -> Response Data: ${err.response?.data ?? 'No Data'}""", tag: "HTTP Service");
+  -> Response Data: ${err.response?.data ?? 'No Data'}"""), tag: "HTTP Service");
 
     // The rewrites below synthesize the BlueBubbles server's JSON error
     // envelope, which only makes sense for a request that asked for JSON.
@@ -313,7 +314,7 @@ class ApiInterceptor extends Interceptor {
     // "type 'Null' is not a subtype of type 'Object'".
     if (err.response != null && err.response!.data is Map) return handler.resolve(err.response!);
     if (err.response != null) {
-      final body = err.response!.data.toString();
+      final body = redactPassword(err.response!.data.toString());
       return handler.resolve(Response(data: {
         'status': err.response!.statusCode,
         'error': {

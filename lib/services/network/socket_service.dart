@@ -106,11 +106,6 @@ class SocketService {
   /// appears inside the message, e.g.
   /// `Failed host lookup: 'example.com' (OS Error: ..., errno = 7)`.
   static final RegExp _hostLookupPattern = RegExp(r"Failed host lookup:\s*'([^']+)'");
-  static final RegExp _passwordPattern = RegExp(r'guid=[^&#\s"]*', caseSensitive: false);
-
-  /// The socket dials with the server password in its `guid` query, and dart:io errors can echo the URL.
-  @visibleForTesting
-  static String redactPassword(String text) => text.replaceAll(_passwordPattern, 'guid=***');
 
   // ── Connection state ───────────────────────────────────────────────────────
 
@@ -611,7 +606,7 @@ class SocketService {
         Logger.debug(tag: _tag, "Server URL unchanged — leaving socket.io to keep retrying");
       }
     } catch (e, stack) {
-      Logger.warn("Failed to check for a new server URL", error: e, trace: stack, tag: _tag);
+      Logger.warn("Failed to check for a new server URL", error: redactPassword(e.toString()), trace: stack, tag: _tag);
       // A timeout can land after the persisted URL or the override already changed.
       rebuild = _socketGaveUp || serverAddress != _dialedOrigin;
     } finally {

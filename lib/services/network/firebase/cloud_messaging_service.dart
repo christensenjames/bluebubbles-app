@@ -77,7 +77,7 @@ class CloudMessagingService {
       await HttpSvc.fcm.addDevice(deviceName.trim(), token!.trim()).then((_) {
         Logger.info('Device registration successful!', tag: 'FCM-Auth');
       }).catchError((ex) {
-        throw Exception("Failed to add FCM device to the server! Token: $token, ${ex.toString()}");
+        throw Exception("Failed to add FCM device to the server! Token: $token, ${redactPassword(ex.toString())}");
       });
       closeCompleter = true;
     }
@@ -154,7 +154,7 @@ class CloudMessagingService {
     await HttpSvc.fcm.addDevice(deviceName.trim(), token!.trim()).then((_) {
       Logger.info('Device registration successful!', tag: 'FCM-Auth');
     }).catchError((ex) {
-      throw Exception("Failed to add FCM device to the server! Token: $token, ${ex.toString()}");
+      throw Exception("Failed to add FCM device to the server! Token: $token, ${redactPassword(ex.toString())}");
     });
   }
 }

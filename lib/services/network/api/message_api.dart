@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:bluebubbles/database/models.dart';
+import 'package:bluebubbles/helpers/network/network_error_handler.dart';
 import 'package:bluebubbles/services/network/api/base_api.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
@@ -292,7 +293,7 @@ class MessageApi {
             final status = e is Response ? e.statusCode ?? 0 : 0;
             if (isLast || (status >= 400 && status < 500) || attempt == maxChunkAttempts) rethrow;
             Logger.warn("Attachment slice ${i + 1}/$totalChunks failed (attempt $attempt), retrying",
-                error: e, tag: "MessageApi");
+                error: redactPassword(e.toString()), tag: "MessageApi");
             await Future.delayed(Duration(seconds: attempt));
           }
         }

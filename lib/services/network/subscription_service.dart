@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bluebubbles/services/services.dart';
+import 'package:bluebubbles/helpers/network/network_error_handler.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:dio/dio.dart';
 import 'package:get/get.dart' hide Response;
@@ -95,7 +96,8 @@ class SubscriptionService {
         Logger.warn('The server refused the subscription check ($status)', tag: 'Subscription');
         _pro.value = false;
       } else {
-        Logger.warn('Could not check the server subscription', error: e, tag: 'Subscription');
+        Logger.warn('Could not check the server subscription',
+            error: redactPassword(e.toString()), tag: 'Subscription');
       }
       return;
     }

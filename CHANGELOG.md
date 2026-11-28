@@ -5,6 +5,9 @@
 - **Socket:** when a proxy answered without upgrading to WebSocket, the error held the full URL with
   `guid=<server password>`, which showed in the connection error text and exported logs. Every
   `guid=` value in a socket error is now replaced with `guid=***` before it is shown or logged.
+- **HTTP:** the same `guid=` masking now covers the server-request errors that are logged or shown
+  (request failures, attachment downloads, subscription and FCM checks, a failed send's message), since
+  dart:io's `HttpException` text and dio's wrapper carry the request URL.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

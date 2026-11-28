@@ -13,6 +13,11 @@ int? httpStatusCodeOf(Object? error) {
   return null;
 }
 
+final RegExp _passwordPattern = RegExp(r'guid=[^&#\s"]*', caseSensitive: false);
+
+/// The server password travels as the `guid` query parameter, and dart:io and dio errors can echo the request URL.
+String redactPassword(String text) => text.replaceAll(_passwordPattern, 'guid=***');
+
 /// Classifies a send failure, sets [Message.error] and [Message.errorMessage],
 /// and returns the updated message.
 ///
@@ -66,11 +71,12 @@ Message handleSendError(dynamic error, Message m) {
         break;
       default:
         clientError = ClientMessageError.clientError;
-        errorMessageText = error.message ?? error.error?.toString() ?? "An unknown client error occurred.";
+        errorMessageText =
+            redactPassword(error.message ?? error.error?.toString() ?? "An unknown client error occurred.");
     }
   } else {
     clientError = ClientMessageError.clientError;
-    errorMessageText = error.toString();
+    errorMessageText = redactPassword(error.toString());
   }
 
   m.error = clientError.code;

@@ -227,7 +227,7 @@ class AttachmentDownloadController extends GetxController {
 
     Logger.error(
       "Attachment download failed for ${attachment.guid} ($reason)",
-      error: error,
+      error: error == null ? null : redactPassword(error.toString()),
       trace: trace,
     );
 
@@ -275,7 +275,7 @@ class AttachmentDownloadController extends GetxController {
       Logger.info("Repaired stale attachment GUID $oldGuid -> $newGuid");
       return true;
     } catch (e, s) {
-      Logger.warn("Couldn't repair attachment GUID $oldGuid", error: e, trace: s);
+      Logger.warn("Couldn't repair attachment GUID $oldGuid", error: redactPassword(e.toString()), trace: s);
       return false;
     }
   }
