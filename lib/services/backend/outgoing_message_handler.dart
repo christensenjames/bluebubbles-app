@@ -1537,7 +1537,7 @@ class OutgoingMessageHandler {
       var updatedMessage = false;
       if (replacement.shouldReplace(alreadyPresent)) {
         try {
-          _confirmedMessage = await Message.replaceMessage(replacement.guid, replacement);
+          _confirmedMessage = await Message.replaceMessage(replacement.guid, replacement, onlyIfShouldReplace: true);
           updatedMessage = true;
         } catch (ex, st) {
           Logger.warn(

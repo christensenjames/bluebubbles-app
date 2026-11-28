@@ -439,12 +439,13 @@ class Message {
   }
 
   /// Replace a temp message with the message from the server
-  static Future<Message> replaceMessage(String? oldGuid, Message newMessage) async {
+  static Future<Message> replaceMessage(String? oldGuid, Message newMessage, {bool onlyIfShouldReplace = false}) async {
     if (kIsWeb) throw Exception("Web does not support replacing messages!");
 
     return await MessageInterface.replaceMessage(
       oldGuid: oldGuid,
       newMessageData: newMessage.toMap(),
+      onlyIfShouldReplace: onlyIfShouldReplace,
     );
   }
 

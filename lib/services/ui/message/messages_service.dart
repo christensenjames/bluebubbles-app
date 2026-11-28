@@ -945,6 +945,13 @@ class MessagesService extends GetxController {
     if (incomingSummaryInfo.isNotEmpty) updated.messageSummaryInfo = incomingSummaryInfo;
     if (incomingPayloadData != null) updated.payloadData = incomingPayloadData;
     if (incomingDateEdited != null) updated.dateEdited = incomingDateEdited;
+    const deepEquality = DeepCollectionEquality();
+    final partsChanged = (!listEquals(toUpdate.attributedBody, updated.attributedBody) &&
+            !deepEquality.equals(
+                toUpdate.attributedBody.map((e) => e.toMap()), updated.attributedBody.map((e) => e.toMap()))) ||
+        (!listEquals(toUpdate.messageSummaryInfo, updated.messageSummaryInfo) &&
+            !deepEquality.equals(
+                toUpdate.messageSummaryInfo.map((e) => e.toJson()), updated.messageSummaryInfo.map((e) => e.toJson())));
     struct.removeMessage(oldGuid ?? updated.guid!);
     struct.removeAttachments(toUpdate.dbAttachments.map((e) => e.guid!));
     struct.addMessages([updated]);
@@ -962,12 +969,7 @@ class MessagesService extends GetxController {
       messageState.updateFromMessage(updated);
       Logger.debug("Updated MessageState for message ${updated.guid}", tag: "MessageState");
 
-      // If dateEdited changed, messageSummaryInfo has new edit/retraction data.
-      // Force-rebuild parts so isUnsent flags and edit history reflect the update.
-      // This mirrors the `hasEdited` check in MessageState.updateMessage (web path).
-      // Compare against previousDateEdited (snapshotted above) rather than
-      // toUpdate.dateEdited — updateFromMessage() just mutated toUpdate in place.
-      if (updated.dateEdited != previousDateEdited || updated.dateDeleted != previousDateDeleted) {
+      if (updated.dateEdited != previousDateEdited || updated.dateDeleted != previousDateDeleted || partsChanged) {
         messageState.buildMessageParts(force: true);
       }
 

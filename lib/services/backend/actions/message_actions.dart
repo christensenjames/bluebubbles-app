@@ -59,6 +59,9 @@ class MessageActions {
       if (existing == null) {
         throw Exception("Cannot replace on a null existing message!!");
       }
+      if (data['onlyIfShouldReplace'] == true && !inputNewMessage.shouldReplace(existing)) {
+        return existing.id!;
+      }
 
       // We just need to update the timestamps & error
       if (existing.guid != inputNewMessage.guid) {
