@@ -114,9 +114,11 @@ class SyncService {
         useGlobalIsolate ? GetIt.I<GlobalIsolate>() : GetIt.I<IncrementalSyncIsolate>();
 
     // The sync request has no overall time limit, so a hung sync is cut off here: stop() kills the isolate,
-    // which fails the pending request and sends the sync down the normal failure path below.
+    // which fails the pending request and sends the sync down the normal failure path below. Only the dedicated
+    // sync isolate is stopped: killing the global isolate would also fail unrelated pending requests.
     Timer? stallTimer;
     void armStallTimer() {
+      if (useGlobalIsolate) return;
       stallTimer?.cancel();
       stallTimer = Timer(_incrementalSyncStallLimit, () {
         Logger.error(

@@ -4,8 +4,9 @@
 
 - **Sync:** an incremental sync that ran past 5 minutes was cut off and its isolate killed before
   the sync markers were saved, so the next attempt started over from the same place and hit the
-  same limit. It now has no overall time limit. It is stopped and reported as failed only after
-  5 minutes without a page of messages.
+  same limit. It now has no overall time limit. A sync on the dedicated sync isolate is stopped and
+  reported as failed only after 5 minutes without a page of messages. A sync started on app resume
+  runs on the shared isolate, which is never stopped for it, so it stays unbounded as before.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 
