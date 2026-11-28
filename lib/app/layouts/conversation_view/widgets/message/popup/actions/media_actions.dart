@@ -26,7 +26,7 @@ Future<void> downloadAttachment(MessagePopupActionContext ctx) async {
         size: 0,
       );
     } else {
-      content = await AttachmentsSvc.resolveExplicitFile(attachment);
+      content = await AttachmentsSvc.resolveExplicitFile(attachment, forSave: true);
     }
 
     if (content != null) {
@@ -255,7 +255,7 @@ void redownload(MessagePopupActionContext ctx) {
   if (msgGuid != null) {
     for (final Attachment? element in ctx.part.attachments) {
       if (element != null) {
-        unawaited(ctx.service.redownloadAttachment(msgGuid, element, isExplicitDownload: true));
+        unawaited(ctx.service.redownloadAttachment(msgGuid, element));
       }
     }
   }

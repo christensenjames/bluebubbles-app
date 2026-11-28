@@ -97,7 +97,7 @@ class _FullscreenImageState extends State<FullscreenImage>
     final changed = widget.file.path == null
         ? !identical(oldWidget.file, widget.file)
         : oldWidget.file.path != widget.file.path;
-    if (changed || oldWidget.fileRevision != widget.fileRevision) _replaceFile(widget.file);
+    if (changed || oldWidget.fileRevision != widget.fileRevision) unawaited(_replaceFile(widget.file));
   }
 
   void _watchAttachmentFile() {
@@ -109,12 +109,19 @@ class _FullscreenImageState extends State<FullscreenImage>
     final state = maybeFindMessagesSvc(chatGuid)?.getAttachmentState(messageGuid, attachmentGuid);
     if (state == null) return;
     _resolvedFileWorker = ever(state.resolvedFile, (PlatformFile? updatedFile) {
-      if (updatedFile != null) _replaceFile(updatedFile);
+      if (updatedFile != null) unawaited(_replaceFile(updatedFile));
     });
   }
 
-  void _replaceFile(PlatformFile updatedFile) {
+  Future<void> _replaceFile(PlatformFile updatedFile) async {
     if (identical(_currentFile, updatedFile)) return;
+    final oldPath = compatiblePath;
+    if (oldPath != null) {
+      final original = FileImage(File(oldPath));
+      await _screenSized(original).evict();
+      await original.evict();
+      if (!mounted) return;
+    }
     setState(() {
       _currentFile = updatedFile;
       bytes = null;
@@ -191,7 +198,7 @@ class _FullscreenImageState extends State<FullscreenImage>
 
   @override
   Future<void> download() async {
-    final exported = await _resolveForExport();
+    final exported = await _resolveForExport(forSave: true);
     if (exported != null) await AttachmentsSvc.saveToDisk(exported);
   }
 
@@ -201,11 +208,12 @@ class _FullscreenImageState extends State<FullscreenImage>
     if (exported?.path != null) Share.files([exported!.path!]);
   }
 
-  Future<PlatformFile?> _resolveForExport() async {
+  Future<PlatformFile?> _resolveForExport({bool forSave = false}) async {
     try {
-      return await AttachmentsSvc.resolveExplicitFile(attachment, current: file);
+      return await AttachmentsSvc.resolveExplicitFile(attachment, current: file, forSave: forSave);
     } catch (ex, trace) {
-      Logger.error('Failed to resolve full-resolution file for ${attachment.guid}', error: ex, trace: trace);
+      Logger.error('Failed to resolve full-resolution file for ${attachment.guid}',
+          error: ex, trace: trace, tag: 'FullscreenImage');
       showSnackbar('Error', 'Failed to download ${attachment.transferName ?? 'attachment'}!', type: SnackbarType.error);
       return null;
     }

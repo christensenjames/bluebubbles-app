@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bluebubbles/app/components/circle_progress_bar.dart';
 import 'package:bluebubbles/app/layouts/fullscreen_media/fullscreen_image.dart';
 import 'package:bluebubbles/app/layouts/fullscreen_media/fullscreen_video.dart';
@@ -198,7 +200,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
       }
       controller = PageController(initialPage: currentIndex);
     }
-    _loadOriginal(currentIndex);
+    unawaited(_loadOriginal(currentIndex));
     if (material) _applySystemUi();
   }
 
@@ -221,7 +223,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
         setState(() => _fileRevisions[index] = (_fileRevisions[index] ?? 0) + 1);
       }
     } catch (ex, trace) {
-      Logger.error('Failed to download ${selected.guid}', error: ex, trace: trace);
+      Logger.error('Failed to download ${selected.guid}', error: ex, trace: trace, tag: 'ConversationFullscreenHolder');
       if (mounted) {
         showSnackbar('Error', 'Failed to download ${selected.transferName ?? 'attachment'}!', type: SnackbarType.error);
       }
@@ -377,7 +379,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                     // after a zoomed image permanently locks the PageView from then on.
                     physics = null;
                   });
-                  _loadOriginal(val);
+                  unawaited(_loadOriginal(val));
                 },
                 controller: controller,
                 itemBuilder: (BuildContext context, int index) {

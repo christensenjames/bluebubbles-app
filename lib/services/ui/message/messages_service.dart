@@ -38,14 +38,12 @@ Future<void> redownloadAttachmentFromViewer(
     return service.redownloadAttachment(
       messageGuid,
       attachment,
-      isExplicitDownload: true,
       onComplete: onComplete,
       onError: onError,
     );
   }
   return AttachmentsSvc.redownloadAttachment(
     attachment,
-    isExplicitDownload: true,
     onComplete: onComplete,
     onError: onError,
   );
@@ -664,7 +662,6 @@ class MessagesService extends GetxController {
   Future<void> redownloadAttachment(
     String messageGuid,
     Attachment attachment, {
-    required bool isExplicitDownload,
     Function(PlatformFile)? onComplete,
     Function()? onError,
   }) async {
@@ -690,7 +687,6 @@ class MessagesService extends GetxController {
     try {
       await AttachmentsSvc.redownloadAttachment(
         attachment,
-        isExplicitDownload: isExplicitDownload,
         onComplete: onComplete,
         onError: onError,
       );
@@ -708,7 +704,7 @@ class MessagesService extends GetxController {
       _startAttachmentDownload(
         messageGuid,
         attachment,
-        isExplicitDownload: isExplicitDownload,
+        isExplicitDownload: true,
         onComplete: onComplete,
         onError: onError,
       );

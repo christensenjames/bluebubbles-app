@@ -89,6 +89,7 @@ class AttachmentsService extends GetxService {
     String? path,
     bool? autoDownload,
     bool isExplicitDownload = false,
+    bool suppressAutoSave = false,
     Function(PlatformFile)? onComplete,
   }) {
     if (attachment.guid?.startsWith("temp") ?? false) {
@@ -183,6 +184,7 @@ class AttachmentsService extends GetxService {
           return AttachmentDownloader.startDownload(
             attachment,
             isExplicitDownload: isExplicitDownload,
+            suppressAutoSave: suppressAutoSave,
             onComplete: onComplete,
           );
         }
@@ -231,6 +233,7 @@ class AttachmentsService extends GetxService {
       return AttachmentDownloader.startDownload(
         attachment,
         isExplicitDownload: isExplicitDownload,
+        suppressAutoSave: suppressAutoSave,
         onComplete: onComplete,
       );
     } else {
@@ -381,7 +384,7 @@ class AttachmentsService extends GetxService {
   /// The attachment's file, downloading it first when it isn't on the device. Null when it can't be fetched,
   /// the download fails, or it stalls for [_stalledDownloadTimeout].
   Future<PlatformFile?> _resolveForSave(Attachment attachment) {
-    final content = getContent(attachment, autoDownload: false, isExplicitDownload: true);
+    final content = getContent(attachment, autoDownload: false, isExplicitDownload: true, suppressAutoSave: true);
     if (content is PlatformFile) return Future.value(content);
     if (attachment.guid == null || attachment.guid!.startsWith("temp")) return Future.value(null);
 
@@ -394,14 +397,9 @@ class AttachmentsService extends GetxService {
     controller = AttachmentDownloader.startDownload(
       attachment,
       isExplicitDownload: true,
+      suppressAutoSave: true,
       onComplete: (PlatformFile file) {
-        if (!identical(controller.attachment, attachment)) {
-          attachment
-            ..metadata = controller.attachment.metadata
-            ..exif = controller.attachment.exif
-            ..width = controller.attachment.width
-            ..height = controller.attachment.height;
-        }
+        _copyDownloadedProperties(controller.attachment, attachment);
         _publishDownload(controller.attachment, file);
         finish(file);
       },
@@ -614,6 +612,15 @@ class AttachmentsService extends GetxService {
     }
   }
 
+  void _copyDownloadedProperties(Attachment downloaded, Attachment target) {
+    if (identical(downloaded, target)) return;
+    target
+      ..metadata = downloaded.metadata
+      ..exif = downloaded.exif
+      ..width = downloaded.width
+      ..height = downloaded.height;
+  }
+
   void _publishDownload(Attachment downloaded, PlatformFile file) {
     final message = downloaded.message.target;
     final chatGuid = message?.chat.target?.guid;
@@ -622,13 +629,7 @@ class AttachmentsService extends GetxService {
     if (chatGuid == null || messageGuid == null || guid == null) return;
     final state = maybeFindMessagesSvc(chatGuid)?.getAttachmentState(messageGuid, guid);
     if (state == null) return;
-    // The on-screen Attachment is a different instance from the controller's; without the cleared
-    // `_lowRes` flag it would keep resolving the low-res preview path.
-    state.attachment
-      ..metadata = downloaded.metadata
-      ..exif = downloaded.exif
-      ..width = downloaded.width
-      ..height = downloaded.height;
+    _copyDownloadedProperties(downloaded, state.attachment);
     state.updateResolvedFileInternal(file);
   }
 
@@ -650,9 +651,15 @@ class AttachmentsService extends GetxService {
   /// File for an explicit Download/Share: the resolved local original, or the file from the original-resolution
   /// transfer this joins or starts. [current] is the fallback for content without a server file (picked or sending).
   /// Null when there is nothing to export. Throws when the transfer fails.
-  Future<PlatformFile?> resolveExplicitFile(Attachment attachment, {PlatformFile? current}) async {
+  Future<PlatformFile?> resolveExplicitFile(Attachment attachment, {PlatformFile? current, bool forSave = false}) async {
     final done = Completer<PlatformFile>();
-    final content = getContent(attachment, autoDownload: true, isExplicitDownload: true, onComplete: done.complete);
+    final content = getContent(
+      attachment,
+      autoDownload: true,
+      isExplicitDownload: true,
+      suppressAutoSave: forSave,
+      onComplete: done.complete,
+    );
     if (content is! AttachmentDownloadController) {
       if (content is PlatformFile && attachment.guid != null) return content;
       return current ?? (content is PlatformFile ? content : null);
@@ -662,13 +669,7 @@ class AttachmentsService extends GetxService {
       () => done.completeError(Exception('Failed to download ${attachment.transferName ?? attachment.guid}')),
     );
     final file = await done.future;
-    if (!identical(content.attachment, attachment)) {
-      attachment
-        ..metadata = content.attachment.metadata
-        ..exif = content.attachment.exif
-        ..width = content.attachment.width
-        ..height = content.attachment.height;
-    }
+    _copyDownloadedProperties(content.attachment, attachment);
     _publishDownload(content.attachment, file);
     return file;
   }
@@ -730,13 +731,14 @@ class AttachmentsService extends GetxService {
 
   Future<void> redownloadAttachment(
     Attachment attachment, {
-    required bool isExplicitDownload,
     Function(PlatformFile)? onComplete,
     Function()? onError,
   }) async {
     if (attachment.guid == null || attachment.guid!.startsWith('temp')) {
       return;
     }
+    AttachmentDownloader.clearControllerForGuid(attachment.guid!);
+
 
     // Clear in-memory payload so stale bytes are not treated as a completed file.
     attachment.bytes = null;
@@ -753,14 +755,11 @@ class AttachmentsService extends GetxService {
       await attachment.saveAsync(null);
     }
 
-    // Always clear any stale controller/queue entry so this redownload starts fresh.
-    AttachmentDownloader.clearControllerForGuid(attachment.guid!);
     AttachmentDownloader.startDownload(
       attachment,
-      isExplicitDownload: isExplicitDownload,
+      isExplicitDownload: true,
       onComplete: onComplete,
       onError: onError,
-      forceFresh: true,
     );
   }
 

@@ -5,6 +5,8 @@
 - **Attachments:** user-requested downloads, re-downloads, saves and shares fetch the original even
   when cellular image resizing is enabled. Automatic downloads still use the cellular size limit.
   An explicit request joining a resized transfer waits for a full-resolution retry before exporting.
+- **Attachments:** interrupted original-resolution retries keep the resized file marked as such;
+  canceled downloads now release waiting exports, and explicit saves avoid duplicate auto-saves.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

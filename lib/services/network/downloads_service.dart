@@ -68,38 +68,6 @@ class AttachmentDownloadService extends GetxService {
                 )),
         _saveAttachment = saveAttachment ?? ((a) => a.saveAsync(a.message.target));
 
-  Future<Response> downloadAttachment(
-    Attachment attachment, {
-    required bool Function() isExplicitDownload,
-    String? savePath,
-    CancelToken? cancelToken,
-    void Function(int, int)? onReceiveProgress,
-    void Function(int?)? onMaxSizeSelected,
-  }) async {
-    int? maxSize;
-    if (!isExplicitDownload() &&
-        _lowQualityImagesOnCellular() &&
-        !kIsWeb &&
-        attachment.mimeStart == "image" &&
-        attachment.mimeType != "image/gif") {
-      final connectivity = await _checkConnectivity();
-      if (!isExplicitDownload() &&
-          !connectivity.contains(ConnectivityResult.wifi) &&
-          !connectivity.contains(ConnectivityResult.ethernet)) {
-        maxSize = 1280;
-      }
-    }
-
-    onMaxSizeSelected?.call(maxSize);
-    return _downloadRequest(
-      attachment.guid!,
-      savePath: savePath,
-      maxSize: maxSize,
-      cancelToken: cancelToken,
-      onReceiveProgress: onReceiveProgress,
-    );
-  }
-
   bool _isActiveState(AttachmentDownloadState state) {
     return state == AttachmentDownloadState.queued ||
         state == AttachmentDownloadState.downloading ||
@@ -170,6 +138,7 @@ class AttachmentDownloadService extends GetxService {
     Function(PlatformFile)? onComplete,
     Function? onError,
     bool isExplicitDownload = false,
+    bool suppressAutoSave = false,
     bool forceFresh = false,
   }) {
     final guid = a.guid;
@@ -181,6 +150,7 @@ class AttachmentDownloadService extends GetxService {
       final existing = getController(guid);
       if (existing != null) {
         if (isExplicitDownload) existing._isExplicitDownload = true;
+        if (suppressAutoSave) existing._suppressAutoSave = true;
         if (onComplete != null) existing.completeFuncs.add(onComplete);
         if (onError != null) existing.errorFuncs.add(onError);
         return existing;
@@ -193,6 +163,7 @@ class AttachmentDownloadService extends GetxService {
         onComplete: onComplete,
         onError: onError,
         isExplicitDownload: isExplicitDownload,
+        suppressAutoSave: suppressAutoSave,
       ),
       tag: a.guid!,
     );
@@ -247,6 +218,7 @@ class AttachmentDownloadController extends GetxController {
   final Attachment attachment;
   bool _isExplicitDownload;
   int? _requestedMaxSize;
+  bool _suppressAutoSave;
   bool get _needsFullResolution =>
       _isExplicitDownload && _requestedMaxSize != null && attachment.metadata?['_lowRes'] == true;
 
@@ -276,6 +248,7 @@ class AttachmentDownloadController extends GetxController {
   AttachmentDownloadController({
     required this.attachment,
     this._isExplicitDownload = false,
+    this._suppressAutoSave = false,
     Function(PlatformFile)? onComplete,
     Function? onError,
   }) {
@@ -293,7 +266,11 @@ class AttachmentDownloadController extends GetxController {
   /// attachment is about to reuse this one's deterministic `.part` path (see
   /// [AttachmentDownloadService.clearControllerForGuid]).
   void cancel() {
-    if (_cancelToken?.isCancelled == false) _cancelToken?.cancel('superseded');
+    if (_failed || state.value == AttachmentDownloadState.complete) return;
+    _failed = true;
+    _cancelToken?.cancel('superseded');
+    state.value = AttachmentDownloadState.error;
+    _notifyErrors();
   }
 
   /// Every abnormal exit from [fetchAttachment] must come here, or its queue slot is never freed and the queue stalls.
@@ -317,6 +294,12 @@ class AttachmentDownloadController extends GetxController {
       } catch (_) {}
     }
 
+    state.value = AttachmentDownloadState.error;
+    _notifyErrors();
+    AttachmentDownloader._removeFromQueue(this);
+  }
+
+  void _notifyErrors() {
     for (Function f in errorFuncs) {
       try {
         f.call();
@@ -324,9 +307,6 @@ class AttachmentDownloadController extends GetxController {
         Logger.error("Attachment download error callback threw", error: e, trace: s);
       }
     }
-
-    state.value = AttachmentDownloadState.error;
-    AttachmentDownloader._removeFromQueue(this);
   }
 
   /// Swaps a stored GUID the server no longer knows for the current one. Messages renames some attachments
@@ -363,7 +343,7 @@ class AttachmentDownloadController extends GetxController {
       await _failDownload(null, "attachment has no server GUID");
       return;
     }
-    if (_fetchStarted) return;
+    if (_failed || _fetchStarted) return;
     _fetchStarted = true;
     state.value = AttachmentDownloadState.downloading;
     stopwatch.start();
@@ -382,28 +362,45 @@ class AttachmentDownloadController extends GetxController {
     // with a failure that sticks until the widget is disposed ("Failed to display image").
     final savePath = kIsWeb ? null : attachment.path;
     final tempPath = savePath == null ? null : "$savePath.part";
-    final Response? response = await AttachmentDownloader.downloadAttachment(
-      attachment,
-      isExplicitDownload: () => _isExplicitDownload,
-      savePath: tempPath,
-      cancelToken: _cancelToken,
-      onMaxSizeSelected: (maxSize) => _requestedMaxSize = maxSize,
-      onReceiveProgress: (count, total) {
-        final int denominator = kIsWeb ? total : (attachment.totalBytes ?? total);
-        setProgress(denominator > 0 ? count / denominator : 0);
-      },
-    ).then<Response?>((r) => r).catchError((err, stack) async {
+    final Response response;
+    try {
+      if (!_isExplicitDownload &&
+          AttachmentDownloader._lowQualityImagesOnCellular() &&
+          !kIsWeb &&
+          attachment.mimeStart == "image" &&
+          attachment.mimeType != "image/gif") {
+        final connectivity = await AttachmentDownloader._checkConnectivity();
+        if (!_isExplicitDownload &&
+            !connectivity.contains(ConnectivityResult.wifi) &&
+            !connectivity.contains(ConnectivityResult.ethernet)) {
+          _requestedMaxSize = 1280;
+        }
+      } else {
+        _requestedMaxSize = null;
+      }
+      if (_failed) return;
+      response = await AttachmentDownloader._downloadRequest(
+        attachment.guid!,
+        savePath: tempPath,
+        maxSize: _requestedMaxSize,
+        cancelToken: _cancelToken,
+        onReceiveProgress: (count, total) {
+          final int denominator = kIsWeb ? total : (attachment.totalBytes ?? total);
+          setProgress(denominator > 0 ? count / denominator : 0);
+        },
+      );
+    } catch (err, stack) {
+      if (_failed) return;
       if (!_repairTried && err is DioException && err.response?.statusCode == 404) {
         _repairTried = true;
-        if (await _repairStaleGuid()) return null;
+        if (await _repairStaleGuid()) {
+          if (_failed) return;
+          _fetchStarted = false;
+          return fetchAttachment();
+        }
       }
       await _failDownload(tempPath, "request failed", error: err, trace: stack);
-      return Response(requestOptions: RequestOptions(path: ''));
-    });
-
-    if (response == null) {
-      _fetchStarted = false;
-      return fetchAttachment();
+      return;
     }
     if (_failed) return;
 
@@ -413,10 +410,21 @@ class AttachmentDownloadController extends GetxController {
       return;
     }
 
+    if (response.headers.value("x-bb-resized") != null) {
+      attachment.metadata = {...?attachment.metadata, '_lowRes': true};
+      try {
+        await AttachmentDownloader._saveAttachment(attachment);
+      } catch (e, s) {
+        await _failDownload(tempPath, "saving resized status failed", error: e, trace: s);
+        return;
+      }
+      if (_failed) return;
+    }
+
     PlatformFile? processed;
     try {
       processed = await _processDownloadedFile(response, savePath, tempPath);
-      if (processed != null && !_needsFullResolution) {
+      if (!_failed && processed != null && !_needsFullResolution) {
         attachment.isDownloaded = true;
         await AttachmentDownloader._saveAttachment(attachment);
       }
@@ -484,6 +492,7 @@ class AttachmentDownloadController extends GetxController {
         final optimizedBytes = await fixSpeedyGifs(fileBytes);
         await File(tempPath).writeAsBytes(optimizedBytes);
       }
+      if (_failed) return null;
 
       // Atomically move the completed file into its final path. Only now does
       // attachment.path exist, so readers can never observe partial content.
@@ -511,11 +520,10 @@ class AttachmentDownloadController extends GetxController {
 
     final isLowRes = response.headers.value("x-bb-resized") != null;
     final wasLowRes = attachment.metadata?['_lowRes'] == true;
-    if (isLowRes) {
-      attachment.metadata = {...?attachment.metadata, '_lowRes': true};
-    } else {
+    if (!isLowRes) {
       if (wasLowRes) {
         await AttachmentsSvc.prepareAttachmentReplacement(attachment, deleteOriginal: false);
+        if (_failed) return null;
       }
       attachment.metadata?.remove('_lowRes');
     }
@@ -524,6 +532,7 @@ class AttachmentDownloadController extends GetxController {
     if (!kIsWeb && attachment.mimeStart == "image") {
       try {
         await AttachmentsSvc.loadImageProperties(attachment, actualPath: attachment.path);
+        if (_failed) return null;
       } catch (ex) {
         Logger.warn("Failed to load image properties", error: ex);
       }
@@ -548,6 +557,7 @@ class AttachmentDownloadController extends GetxController {
 
     // Auto-save handling
     if (SettingsSvc.settings.autoSave.value &&
+        !_suppressAutoSave &&
         attachment.metadata?['_lowRes'] != true &&
         !kIsWeb &&
         !kIsDesktop &&
