@@ -2,9 +2,10 @@
 
 ## 2026-11-27 — Server password kept out of logs and error text
 
-- **Logs:** the log printer now replaces every `guid` query parameter (`?guid=`, `&guid=` or percent-encoded) with `guid=***`
-  in each entry, message, error and stack trace alike, so the console, the log files, the live log view
-  and the exported logs never hold the server password from a request URL.
+- **Logs:** the log printer now replaces every `guid` query parameter (`?guid=`, `&guid=`, or its percent-, HTML-
+  or JSON-escaped forms) with `guid=***` in each entry written from now on, message, error and stack trace
+  alike, so the console, the live log view and new log files never hold the server password from a request
+  URL. Log lines written before this update are exported as they were.
 - **Socket:** when a proxy answered without upgrading to WebSocket, the error held the full URL with
   `guid=<server password>`, which showed in the connection error text. The same masking now applies to
   that text.

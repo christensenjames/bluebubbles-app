@@ -301,7 +301,7 @@ class ApiInterceptor extends Interceptor {
     // binary path: attachment downloads, embedded media, chat icons, URL
     // preview images, clipboard paste.
     //
-    // Non-JSON requests get the untouched DioException instead, so callers see
+    // Non-JSON requests get the DioException itself (password masked) instead of an envelope, so callers see
     // what actually went wrong.
     if (err.requestOptions.responseType != ResponseType.json) {
       return super.onError(_withoutPassword(err), handler);
@@ -339,7 +339,7 @@ class ApiInterceptor extends Interceptor {
   }
 }
 
-/// Callers log and show a failed request's error, and dart:io's [HttpException] carries the request URL.
+/// Callers show a failed request's error, and dart:io's [HttpException] carries the request URL.
 DioException _withoutPassword(DioException err) {
   final cause = err.error;
   Object? cleanCause = cause;
