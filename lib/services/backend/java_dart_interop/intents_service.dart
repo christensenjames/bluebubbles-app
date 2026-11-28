@@ -58,20 +58,17 @@ class IntentsService {
     await sub.cancel();
   }
 
-  /// Whether [path] (already canonical) is inside one of the app's private data [privateRoots].
-  ///
-  /// The native side copies `content://` shares into `shared_*` folders directly under the cache directory
-  /// ([allowedShareCache]); those copies are the only private-root files a share may point at.
+  /// Whether canonical [path] is app-private data; only `shared_*` folders under [allowedShareCache] are exempt.
   static bool isPrivateAppFile(String path, List<String> privateRoots, String allowedShareCache) {
     final normalized = normalize(path);
     if (!privateRoots.any((root) => isWithin(normalize(root), normalized))) return false;
 
     final cache = normalize(allowedShareCache);
     if (!isWithin(cache, normalized)) return true;
-    return !split(relative(normalized, from: cache)).first.startsWith("shared_");
+    final parts = split(relative(normalized, from: cache));
+    return !(parts.length > 1 && parts.first.startsWith("shared_"));
   }
 
-  /// Symlink-free absolute form of [path]; a file that does not exist is only normalized.
   static String _canonicalPath(String path) {
     try {
       return File(path).resolveSymbolicLinksSync();
@@ -80,7 +77,12 @@ class IntentsService {
     }
   }
 
-  /// The app data directory under both of its Android names, each also in resolved form.
+  /// Whether [uri] is a `content://` URI on this app's own FileProvider, which can serve any file in the app's data.
+  static bool isOwnProviderUri(String uri, String packageName) {
+    final parsed = Uri.parse(uri);
+    return parsed.scheme == "content" && parsed.host == "$packageName.fileprovider".toLowerCase();
+  }
+
   static List<String> _privateRoots() {
     final packageName = FilesystemSvc.packageInfo.packageName;
     final roots = {
@@ -88,7 +90,7 @@ class IntentsService {
       "/data/data/$packageName",
       "/data/user/0/$packageName",
     };
-    return {...roots, ...roots.map(_canonicalPath)}.toList();
+    return roots.map(_canonicalPath).toSet().toList();
   }
 
   /// Android keeps the bubble's engine for the next bubble, which must not start on this chat.
@@ -126,6 +128,7 @@ class IntentsService {
         final data = intent.extra?["android.intent.extra.STREAM"];
         final uris = data == null ? const [] : (data is List ? data : [data.toString()]);
         final privateRoots = _privateRoots();
+        final packageName = FilesystemSvc.packageInfo.packageName;
         final shareCache = _canonicalPath(FilesystemSvc.sysTempPath);
         for (final uri in uris) {
           if (uri is! String) {
@@ -133,20 +136,25 @@ class IntentsService {
             continue;
           }
           try {
+            if (isOwnProviderUri(uri, packageName)) {
+              Logger.warn("Refusing shared URI $uri on the app's own file provider", tag: "IntentsService");
+              continue;
+            }
             final path = await MethodChannelSvc.actions.getContentUriPath(uri: uri);
             if (path == null) {
               Logger.warn("Could not resolve path for shared URI $uri", tag: "IntentsService");
               continue;
             }
-            if (isPrivateAppFile(_canonicalPath(path), privateRoots, shareCache)) {
+            final canonical = _canonicalPath(path);
+            if (isPrivateAppFile(canonical, privateRoots, shareCache)) {
               Logger.warn("Refusing to attach the app's own private file from shared URI $uri",
                   tag: "IntentsService");
               continue;
             }
-            final bytes = await File(path).readAsBytes();
+            final bytes = await File(canonical).readAsBytes();
             files.add(PlatformFile(
-              path: path,
-              name: basename(path),
+              path: canonical,
+              name: basename(canonical),
               bytes: bytes,
               size: bytes.length,
             ));
