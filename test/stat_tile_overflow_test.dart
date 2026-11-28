@@ -1,4 +1,4 @@
-import 'package:bluebubbles/app/components/charts/stat_tile.dart';
+import 'package:bluebubbles/app/components/charts/charts.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +15,11 @@ void main() {
           data: MediaQueryData(size: const Size(360, 780), textScaler: TextScaler.linear(scale)),
           child: const Scaffold(
             body: StatTileGrid(tiles: [
-              StatTile(value: '1000', label: 'Christopher Montgomery-Fitzwilliam Correction Rate', caption: 'edited or unsent'),
+              StatTile(
+                value: '1000',
+                label: 'Christopher Montgomery-Fitzwilliam Correction Rate',
+                caption: 'edited or unsent',
+              ),
               StatTile(value: '100', label: 'A Correction Rate', caption: 'edited or unsent'),
             ]),
           ),

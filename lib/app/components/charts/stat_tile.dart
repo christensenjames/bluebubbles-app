@@ -107,7 +107,8 @@ class StatTileGrid extends StatelessWidget {
         final valueStyle = textTheme.headlineSmall!;
         final labelStyle = textTheme.bodySmall!;
         final captionStyle = textTheme.labelSmall!;
-        final contentHeight = 28.0 + 24.0 + 4.0 +
+        // Padding, icon and gaps of M3EStatTile, the roomier of the two tiles this grid holds
+        final contentHeight = 32.0 + 28.0 + 4.0 +
             textScaler.scale(valueStyle.fontSize!) * (valueStyle.height ?? 1.2) +
             2 * textScaler.scale(labelStyle.fontSize!) * (labelStyle.height ?? 1.2) +
             textScaler.scale(captionStyle.fontSize!) * (captionStyle.height ?? 1.2);
