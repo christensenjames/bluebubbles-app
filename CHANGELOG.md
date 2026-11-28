@@ -56,6 +56,12 @@
 - **HTTP:** the error a failed server request hands back has its message and its `HttpException` URL
   cleaned. The error text built from a non-JSON error body, a failed send's message text and the FCM
   registration error shown on screen are masked too, and that error text no longer includes the FCM token.
+## 2026-11-27 — Shares cannot attach the app's own private files
+
+- **Sharing (Android):** a share that points at a file inside the app's own data directory (such as
+  `shared_prefs`, which holds the server password) is skipped and counted as a failed file; only the
+  cache folders the app copies `content://` shares into are accepted. A `content://` share served by
+  the app's own file provider is skipped the same way.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 
