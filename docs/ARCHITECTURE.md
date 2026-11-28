@@ -56,7 +56,7 @@ Communication is request/response over `SendPort`/`ReceivePort` with UUID-keyed 
 
 ### IncrementalSyncIsolate
 
-A lighter-weight variant that extends `GlobalIsolate`. It registers a smaller service set (core services, the interop services including `MethodChannelService`, database, contacts, handles, chats, HTTP). `idleTimeout` is `Duration.zero`, so it self-terminates immediately after its work is done. Unlike `GlobalIsolate`, it overrides `taskTimeout` to 5 minutes, so a request that takes longer fails with a timeout error. Used exclusively for incremental sync operations.
+A lighter-weight variant that extends `GlobalIsolate`. It registers a smaller service set (core services, the interop services including `MethodChannelService`, database, contacts, handles, chats, HTTP). `idleTimeout` is `Duration.zero`, so it self-terminates immediately after its work is done. Incremental sync requests have no total timeout; `SyncService` stops this isolate after five minutes without progress. Used exclusively for incremental sync operations.
 
 ### The `isIsolate` Flag
 

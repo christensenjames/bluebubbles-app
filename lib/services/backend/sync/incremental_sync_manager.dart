@@ -227,6 +227,7 @@ class IncrementalSyncManager extends SyncManager {
       );
       total ??= response.data['metadata']['total'] as int;
       final messages = response.data['data'] as List;
+      _emitProgress();
       addToOutput('Fetched ${messages.length} ${dateField ?? "created"} message(s) at offset $offset');
       if (messages.isEmpty) {
         onProgress?.call(step, progressStart + progressSpan,
@@ -257,6 +258,7 @@ class IncrementalSyncManager extends SyncManager {
       offset: 0,
       withQuery: defaultWithQuery,
     );
+    _emitProgress();
 
     // If no new updated messages, complete the sync
     int total = messagesRes.data['metadata']['total'];
@@ -281,6 +283,7 @@ class IncrementalSyncManager extends SyncManager {
     dio.Response<dynamic> uMessageCountRes = await HttpSvc.message.getCount(
       after: DateTime.fromMillisecondsSinceEpoch(startTimestamp!),
     );
+    _emitProgress();
 
     // If no new updated messages, complete the sync
     int total = uMessageCountRes.data['data']['total'];
@@ -304,6 +307,7 @@ class IncrementalSyncManager extends SyncManager {
     dio.Response<dynamic> uMessageCountRes = await HttpSvc.message.getCount(
       after: DateTime.fromMillisecondsSinceEpoch(startTimestamp!),
     );
+    _emitProgress();
 
     // If no new updated messages, complete the sync
     int count = uMessageCountRes.data['data']['total'];
@@ -350,6 +354,7 @@ class IncrementalSyncManager extends SyncManager {
           withQuery: defaultWithQuery,
         );
       }
+      _emitProgress();
 
       int messageCount = messagesResponse.data['data'].length;
       addToOutput('Page ${i + 1} returned $messageCount message(s)...', level: LogLevel.DEBUG);
@@ -461,11 +466,16 @@ class IncrementalSyncManager extends SyncManager {
     // receives the correct displayName and writes it to the DB.
     // A change page can carry a chat renamed after the new-message pass, so only that pass applies the kept rename.
     if (isNewMessagePass) {
-      for (final entry in latestNameChangePerChat.entries) {
-        final chat = chatCache[entry.key];
-        if (chat != null) {
-          chat.displayName = entry.value.groupTitle;
-        }
+      for (final chat in chatCache.values) {
+        final rename = latestNameChangePerChat[chat.guid];
+        if (rename != null) chat.displayName = rename.groupTitle;
+      }
+    } else {
+      for (final chat in chatCache.values) {
+        final existing = Chat.findOne(guid: chat.guid);
+        if (existing == null) continue;
+        chat.displayName = existing.displayName;
+        chat.knownGroupPhotoGuid = existing.knownGroupPhotoGuid;
       }
     }
 
@@ -491,16 +501,18 @@ class IncrementalSyncManager extends SyncManager {
 
       // Group photos resent: a 3/3 row repeating the photo this app already showed is not a change. `theChat` is
       // built on the stored record, so its known photo is the one from before this sync.
-      final photos = dropKnownGroupPhotoResends(item.value, theChat.knownGroupPhotoGuid);
-      if (photos.known != theChat.knownGroupPhotoGuid) {
-        theChat.knownGroupPhotoGuid = photos.known;
+      final messagesToWrite = isNewMessagePass
+          ? dropKnownGroupPhotoResends(item.value, theChat.knownGroupPhotoGuid)
+          : (kept: item.value, known: theChat.knownGroupPhotoGuid);
+      if (isNewMessagePass && messagesToWrite.known != theChat.knownGroupPhotoGuid) {
+        theChat.knownGroupPhotoGuid = messagesToWrite.known;
         await theChat.saveAsync(updateKnownGroupPhotoGuid: true);
       }
-      if (photos.kept.isEmpty) continue;
+      if (messagesToWrite.kept.isEmpty) continue;
 
       final syncResult = await SyncInterface.bulkSyncData(
         chatData: theChat.toMap(),
-        messagesData: photos.kept,
+        messagesData: messagesToWrite.kept,
       );
       messagesSynced += syncResult.messages.length;
       setProgress(messagesSynced, total);
@@ -582,30 +594,6 @@ class IncrementalSyncManager extends SyncManager {
 
   @override
   Future<void> complete() async {
-    // Once we have added everything, save the last sync date
-    if (saveMarker) {
-      addToOutput("Saving last sync markers...");
-
-      // If we have a start timestamp, use the time that our sync started.
-      // Otherwise, use the last timestamp we got from the API
-      final toSave = ['lastIncrementalSync'];
-      if (_syncingV2) {
-        SettingsSvc.settings.lastIncrementalSync.value = _v2EndTimestamp!;
-      } else if (startTimestamp != null) {
-        SettingsSvc.settings.lastIncrementalSync.value = syncStartedAt;
-      } else if (lastSyncedTimestamp != null) {
-        SettingsSvc.settings.lastIncrementalSync.value = lastSyncedTimestamp!;
-      }
-
-      // The lastRowId should always get set, even when sycing using timestamps
-      if (lastSyncedRowId != null) {
-        SettingsSvc.settings.lastIncrementalSyncRowId.value = lastSyncedRowId!;
-        toSave.add('lastIncrementalSyncRowId');
-      }
-
-      await SettingsSvc.settings.saveManyAsync(toSave);
-    }
-
     // Update the chat service with the latest chats.
     // Use addChat for chats we haven't seen locally yet — updateChat is a no-op
     // when no ChatState exists, which leaves brand-new chats invisible in the
@@ -634,6 +622,29 @@ class IncrementalSyncManager extends SyncManager {
         await Chat.getIcon(chat, force: true);
         ChatsSvc.updateChat(chat, override: true);
       }
+    }
+    // Once we have added everything, save the last sync date
+    if (saveMarker) {
+      addToOutput("Saving last sync markers...");
+
+      // If we have a start timestamp, use the time that our sync started.
+      // Otherwise, use the last timestamp we got from the API
+      final toSave = ['lastIncrementalSync'];
+      if (_syncingV2) {
+        SettingsSvc.settings.lastIncrementalSync.value = _v2EndTimestamp!;
+      } else if (startTimestamp != null) {
+        SettingsSvc.settings.lastIncrementalSync.value = syncStartedAt;
+      } else if (lastSyncedTimestamp != null) {
+        SettingsSvc.settings.lastIncrementalSync.value = lastSyncedTimestamp!;
+      }
+
+      // The lastRowId should always get set, even when sycing using timestamps
+      if (lastSyncedRowId != null) {
+        SettingsSvc.settings.lastIncrementalSyncRowId.value = lastSyncedRowId!;
+        toSave.add('lastIncrementalSyncRowId');
+      }
+
+      await SettingsSvc.settings.saveManyAsync(toSave);
     }
 
     // Call this first so listeners can react before any
