@@ -24,11 +24,15 @@ void main() {
       );
     });
 
-    test('stops at a fragment, whitespace, or quote', () {
+    test('stops at a fragment, whitespace, or double quote', () {
       expect(SocketService.redactPassword('/?guid=secret#frag'), '/?guid=***#frag');
       expect(SocketService.redactPassword('/?guid=secret was rejected'), '/?guid=*** was rejected');
       expect(SocketService.redactPassword('"/?guid=secret"'), '"/?guid=***"');
-      expect(SocketService.redactPassword("'/?guid=secret'"), "'/?guid=***'");
+    });
+
+    test('redacts a password containing a single quote, which Uri.encodeComponent leaves unencoded', () {
+      expect(SocketService.redactPassword("'/?guid=it's&x=1"), "'/?guid=***&x=1");
+      expect(SocketService.redactPassword("/?guid=it's#frag"), '/?guid=***#frag');
     });
 
     test('redacts every guid parameter', () {

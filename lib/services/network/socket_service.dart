@@ -106,11 +106,10 @@ class SocketService {
   /// appears inside the message, e.g.
   /// `Failed host lookup: 'example.com' (OS Error: ..., errno = 7)`.
   static final RegExp _hostLookupPattern = RegExp(r"Failed host lookup:\s*'([^']+)'");
-  static final RegExp _passwordPattern = RegExp('guid=[^&#\\s"\']*', caseSensitive: false);
+  static final RegExp _passwordPattern = RegExp(r'guid=[^&#\s"]*', caseSensitive: false);
 
-  /// The socket dials with the server password in its `guid` query, and dart:io
-  /// puts the full URL in some of its errors. Everything shown or logged from an
-  /// error must pass through here first.
+  /// The socket dials with the server password in its `guid` query, and dart:io errors can echo the URL.
+  @visibleForTesting
   static String redactPassword(String text) => text.replaceAll(_passwordPattern, 'guid=***');
 
   // ── Connection state ───────────────────────────────────────────────────────
