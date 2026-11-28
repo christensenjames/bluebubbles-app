@@ -66,8 +66,19 @@ void main() {
       await rig.until(() => rig.requests.isNotEmpty);
       expect(connectivityChecks, 0);
       expect(rig.requests.single.maxSize, isNull);
+      expect(rig.requests.single.original, isTrue);
       await rig.requests.single.finish();
       await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('long multibyte filenames fit in a staging file component', () async {
+      final rig = _Rig();
+      rig.attachment.transferName = '${'é' * 120}.jpg';
+      rig.begin(explicit: true);
+      await rig.until(() => rig.requests.isNotEmpty);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.size, _fullBytes);
     });
 
     test('automatic image downloads use the mobile-data size limit', () async {
@@ -102,7 +113,7 @@ void main() {
       expect(rig.attachment.metadata?['_lowRes'], isNot(true));
     });
 
-    test('promotion during a capped transfer that is not resized completes without a second request', () async {
+    test('promotion during a capped transfer requests original bytes even without resizing', () async {
       final rig = _Rig();
 
       final controller = rig.begin();
@@ -110,14 +121,17 @@ void main() {
       expect(rig.requests.single.maxSize, 1280);
       expect(rig.join(), same(controller));
       await rig.requests.single.finish();
+      await rig.until(() => rig.requests.length == 2);
+      expect(rig.requests.last.original, isTrue);
+      await rig.requests.last.finish();
       await rig.until(() => rig.completions.isNotEmpty);
 
-      expect(rig.requests, hasLength(1));
+      expect(rig.requests, hasLength(2));
       rig.expectSingleFinalCompletion(size: _fullBytes);
       expect(rig.attachment.metadata?['_lowRes'], isNot(true));
     });
 
-    test('a stale resized flag is cleared by an unresized response instead of triggering a retry', () async {
+    test('a stale resized flag is cleared after requesting the original', () async {
       final rig = _Rig();
       rig.attachment.metadata = {'_lowRes': true};
 
@@ -125,9 +139,11 @@ void main() {
       await rig.until(() => rig.requests.length == 1);
       expect(rig.join(), same(controller));
       await rig.requests.single.finish();
+      await rig.until(() => rig.requests.length == 2);
+      await rig.requests.last.finish();
       await rig.until(() => rig.completions.isNotEmpty);
 
-      expect(rig.requests, hasLength(1));
+      expect(rig.requests, hasLength(2));
       rig.expectSingleFinalCompletion(size: _fullBytes);
       expect(rig.attachment.metadata?['_lowRes'], isNot(true));
     });
@@ -735,12 +751,13 @@ Response _repairedGuidResponse() => Response(
 );
 
 class _Request {
-  _Request(this.guid, this.maxSize, this.savePath, this.token);
+  _Request(this.guid, this.maxSize, this.savePath, this.token, this.original);
 
   final String guid;
   final int? maxSize;
   final String savePath;
   final CancelToken? token;
+  final bool original;
   final Completer<Response> response = Completer<Response>();
 
   Future<void> finish({bool resized = false}) async {
@@ -872,7 +889,7 @@ class _FakeAttachmentApi extends Fake implements AttachmentApi {
     CancelToken? cancelToken,
     String? savePath,
   }) {
-    final request = _Request(guid, maxSize, savePath!, cancelToken);
+    final request = _Request(guid, maxSize, savePath!, cancelToken, original);
     _rig.requests.add(request);
     return request.response.future;
   }

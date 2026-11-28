@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:bluebubbles/utils/file_utils.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
@@ -45,6 +46,7 @@ class AttachmentDownloadCancelled implements Exception {
 class AttachmentDownloadService extends GetxService {
   final RxList<String> downloaders = <String>[].obs;
   final Map<String, List<AttachmentDownloadController>> _downloaders = {};
+  final Set<String> _ownedStagingPaths = {};
 
   bool _isActiveState(AttachmentDownloadState state) {
     return state == AttachmentDownloadState.queued ||
@@ -139,31 +141,28 @@ class AttachmentDownloadService extends GetxService {
       Get.delete<AttachmentDownloadController>(tag: guid);
     }
 
-    if (forceFresh && !kIsWeb) {
-      unawaited(_deleteLeftoverStaging(a, {
-        replacement._stagingPath(a.path),
-        if (previous != null) previous._stagingPath(a.path),
-      }));
+    if (!kIsWeb) {
+      _ownedStagingPaths.add(replacement._stagingPath(a.path));
+      unawaited(_deleteLeftoverStaging(a));
     }
 
     return Get.put(replacement, tag: a.guid!);
   }
 
-  /// A download killed with the app leaves its `<name>.<id>.part` file behind; no controller knows its id any more.
-  Future<void> _deleteLeftoverStaging(Attachment a, Set<String> owned) async {
+  Future<void> _deleteLeftoverStaging(Attachment a) async {
     try {
       final dir = Directory(p.dirname(a.path));
       if (!await dir.exists()) return;
-      final prefix = "${p.basename(a.path)}.";
+      final prefixes = {"${p.basename(a.path)}.", "${AttachmentDownloadController._stagingPrefix(a.path)}."};
       final leftovers = await dir
           .list()
           .where((e) {
             final name = p.basename(e.path);
-            return e is File && name.startsWith(prefix) && name.endsWith(".part") && !owned.contains(e.path);
+            return e is File && prefixes.any(name.startsWith) && name.endsWith(".part");
           })
           .toList();
       for (final file in leftovers) {
-        await file.delete();
+        if (!_ownedStagingPaths.contains(file.path)) await file.delete();
       }
     } catch (e, s) {
       Logger.warn("Couldn't delete leftover staging files for ${a.guid}", error: e, trace: s);
@@ -218,7 +217,9 @@ class AttachmentDownloadService extends GetxService {
 class AttachmentDownloadController extends GetxController {
   final Attachment attachment;
   bool _isExplicitDownload;
+  bool _requestedOriginal = false;
   int? _requestedMaxSize;
+  Object? failure;
   bool _suppressAutoSave;
   bool _deferred = false;
   bool _cancelled = false;
@@ -226,9 +227,23 @@ class AttachmentDownloadController extends GetxController {
   AttachmentDownloadController get current => _replacement?.current ?? this;
   bool get cancelled => current._cancelled;
   final String _stagingId = randomString(20);
-  String _stagingPath(String savePath) => "$savePath.$_stagingId.part";
-  bool get _needsFullResolution =>
-      _isExplicitDownload && _requestedMaxSize != null && attachment.metadata?['_lowRes'] == true;
+  static String _stagingPrefix(String savePath) {
+    final name = p.basename(savePath);
+    final buffer = StringBuffer();
+    var length = 0;
+    for (final rune in name.runes) {
+      final char = String.fromCharCode(rune);
+      final bytes = utf8.encode(char).length;
+      if (length + bytes > 220) break;
+      buffer.write(char);
+      length += bytes;
+    }
+    return buffer.toString();
+  }
+
+  String _stagingPath(String savePath) =>
+      p.join(p.dirname(savePath), "${_stagingPrefix(savePath)}.$_stagingId.part");
+  bool get _needsFullResolution => _isExplicitDownload && !_requestedOriginal;
 
   final List<Function(PlatformFile)> completeFuncs = [];
   final List<Function> errorFuncs = [];
@@ -298,6 +313,7 @@ class AttachmentDownloadController extends GetxController {
   Future<void> _failDownload(String? tempPath, String reason, {Object? error, StackTrace? trace}) async {
     if (_failed) return;
     _failed = true;
+    failure = error ?? Exception(reason);
 
     Logger.error(
       "Attachment download failed for ${attachment.guid} ($reason)",
@@ -391,9 +407,11 @@ class AttachmentDownloadController extends GetxController {
         }
       }
       if (_failed) return;
+      _requestedOriginal = _isExplicitDownload;
       response = await HttpSvc.attachment.download(
         attachment.guid!,
         savePath: tempPath,
+        original: _requestedOriginal,
         maxSize: _requestedMaxSize,
         cancelToken: _cancelToken,
         onReceiveProgress: (count, total) {

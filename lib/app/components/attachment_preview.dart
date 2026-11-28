@@ -176,10 +176,9 @@ class _AttachmentPreviewState extends State<AttachmentPreview> with ThemeHelpers
       }
     } else if (_isVideo) {
       final cached = AttachmentsSvc.getCachedVideoThumbnailSync(widget.attachment.path);
-      if (cached != null) {
-        _imagePath = cached;
-      } else if (widget.generateVideoThumbnail && File(widget.attachment.path).existsSync()) {
-        _processing = true;
+      _imagePath = cached;
+      if ((cached != null || widget.generateVideoThumbnail) && File(widget.attachment.path).existsSync()) {
+        _processing = cached == null;
         _applyWhenDone(token, AttachmentsSvc.getVideoThumbnail(widget.attachment.path));
       }
     }
@@ -196,7 +195,7 @@ class _AttachmentPreviewState extends State<AttachmentPreview> with ThemeHelpers
     }).then((path) {
       if (!mounted || token != _loadToken) return;
       setState(() {
-        _imagePath = path;
+        _imagePath = path ?? _imagePath;
         _processing = false;
       });
     });

@@ -17,7 +17,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 Future<void> downloadAttachment(MessagePopupActionContext ctx) async {
   try {
     ctx.popDetails();
-    final attachment = ctx.part.attachments.first;
+    final attachment = ctx.part.attachments.firstOrNull;
     final PlatformFile? content;
     if (ctx.isEmbeddedMedia) {
       content = PlatformFile(
@@ -26,13 +26,13 @@ Future<void> downloadAttachment(MessagePopupActionContext ctx) async {
         size: 0,
       );
     } else {
-      content = await AttachmentsSvc.resolveExplicitFile(attachment, forSave: true);
+      content = attachment == null ? null : await AttachmentsSvc.resolveExplicitFile(attachment, forSave: true);
     }
 
     if (content != null) {
       await AttachmentsSvc.saveToDisk(
         content,
-        isDocument: attachment.mimeStart != "image" && attachment.mimeStart != "video",
+        isDocument: attachment != null && attachment.mimeStart != "image" && attachment.mimeStart != "video",
       );
     }
   } on AttachmentDownloadCancelled {
@@ -288,7 +288,14 @@ Future<void> sharePart(MessagePopupActionContext ctx) async {
   try {
     ctx.popDetails();
     if (ctx.part.attachments.isNotEmpty && !ctx.part.hasInlineAttachments && !ctx.message.isLegacyUrlPreview) {
-      final files = await Future.wait(ctx.part.attachments.map(AttachmentsSvc.resolveExplicitFile));
+      final files = await Future.wait(ctx.part.attachments.map((attachment) async {
+        try {
+          return await AttachmentsSvc.resolveExplicitFile(attachment);
+        } catch (ex, trace) {
+          Logger.error("Failed to share attachment", error: ex, trace: trace, tag: 'MessagePopup');
+          return null;
+        }
+      }));
       final paths = files.map((file) => file?.path).nonNulls.toList();
       if (paths.length < ctx.part.attachments.length) {
         ctx.showSnack("Share Error", "Not every attachment could be shared.", type: SnackbarType.error);

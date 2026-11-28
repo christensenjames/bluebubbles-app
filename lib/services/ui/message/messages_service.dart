@@ -7,6 +7,7 @@ import 'package:bluebubbles/helpers/types/extensions/extensions.dart';
 import 'package:bluebubbles/helpers/types/constants.dart';
 import 'package:bluebubbles/helpers/types/helpers/string_helpers.dart';
 import 'package:bluebubbles/helpers/types/helpers/message_helper.dart';
+import 'package:bluebubbles/helpers/ui/ui_helpers.dart';
 import 'package:bluebubbles/helpers/ui/reaction_helpers.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/services.dart';
@@ -659,6 +660,9 @@ class MessagesService extends GetxController {
     // 1. Reset the AttachmentState so the UI drops the resolved file
     //    immediately and shows the downloading widget instead.
     final attState = messageStates[messageGuid]?.getAttachmentState(attGuid);
+    final previousFile = attState?.resolvedFile.value;
+    final previousDownloaded = attState?.isDownloaded.value;
+    final previousTransfer = attState?.transferState.value;
     if (attState != null) {
       attState.updateResolvedFileInternal(null);
       attState.updateActiveDownloadInternal(null);
@@ -671,6 +675,16 @@ class MessagesService extends GetxController {
       await AttachmentsSvc.redownloadAttachment(attachment, onComplete: onComplete, onError: onError);
     } catch (e, s) {
       Logger.error('redownloadAttachment failed for $attGuid', error: e, trace: s, tag: 'MessagesService');
+      if (attState != null && previousFile != null &&
+          (kIsWeb || previousFile.path == null || File(previousFile.path!).existsSync())) {
+        attState.updateResolvedFileInternal(previousFile);
+        attState.updateIsDownloadedInternal(previousDownloaded!);
+        attState.updateTransferStateInternal(previousTransfer!);
+      }
+      if (onError == null) {
+        showSnackbar('Error', 'Failed to download ${attachment.transferName ?? 'attachment'}!',
+            type: SnackbarType.error);
+      }
       return;
     }
 

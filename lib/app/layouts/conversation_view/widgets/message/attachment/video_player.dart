@@ -294,11 +294,8 @@ class _VideoPlayerState extends State<VideoPlayer> with AutomaticKeepAliveClient
       if (file.path != null) {
         thumbnailPath = AttachmentsSvc.getCachedVideoThumbnailSync(file.path!);
       }
-      if (thumbnailPath == null) {
-        getThumbnail();
-      } else {
-        _seedAspectRatioFromThumbnail();
-      }
+      if (thumbnailPath != null) _seedAspectRatioFromThumbnail();
+      if (file.path != null) getThumbnail();
     }
   }
 
@@ -489,12 +486,12 @@ class _VideoPlayerState extends State<VideoPlayer> with AutomaticKeepAliveClient
     try {
       // Always retry on mount now; the in-memory `thumbnailFailed`
       // flag still prevents retrying repeatedly within the same widget lifetime.
-      thumbnailPath = await AttachmentsSvc.getVideoThumbnail(file.path!);
+      thumbnailPath = await AttachmentsSvc.getVideoThumbnail(file.path!) ?? thumbnailPath;
       _seedAspectRatioFromThumbnail();
       if (mounted) setState(() {});
     } catch (ex, s) {
       Logger.error('VideoPlayer: Failed to generate thumbnail for ${file.name}', error: ex, trace: s);
-      thumbnailFailed = true;
+      thumbnailFailed = thumbnailPath == null;
       if (mounted) setState(() {});
     }
   }

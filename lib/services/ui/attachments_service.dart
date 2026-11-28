@@ -45,6 +45,7 @@ class AttachmentsService extends GetxService {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   bool _wasOnUnmeteredNetwork = false;
   final Set<String> _upgradingAttachmentGuids = {};
+  final Map<String, Future<void>> _replacementPreparations = {};
 
   /// UI isolate only: the upgrade downloads must not start from a headless worker.
   void watchForLowResUpgrades() {
@@ -409,28 +410,32 @@ class AttachmentsService extends GetxService {
       onError: () => finish(null),
     );
 
-    // Restart the stall timer on every state / progress change; it only runs while actually downloading.
     Timer? stallTimer;
-    void armStallTimer() {
+    AttachmentDownloadController watched = controller;
+    StreamSubscription? stateSubscription;
+    StreamSubscription? progressSubscription;
+    void watchCurrent() {
+      final current = controller.current;
+      if (!identical(watched, current) || stateSubscription == null) {
+        stateSubscription?.cancel();
+        progressSubscription?.cancel();
+        watched = current;
+        stateSubscription = watched.state.listen((_) => watchCurrent());
+        progressSubscription = watched.progress.listen((_) => watchCurrent());
+      }
       stallTimer?.cancel();
-      if (controller.state.value != AttachmentDownloadState.downloading) return;
+      if (watched.state.value != AttachmentDownloadState.downloading) return;
       stallTimer = Timer(_stalledDownloadTimeout, () {
         Logger.warn('Download of ${attachment.guid} stalled; leaving it out of the batch save',
             tag: 'AttachmentsService');
         finish(null);
       });
     }
-
-    final subscriptions = [
-      controller.state.listen((_) => armStallTimer()),
-      controller.progress.listen((_) => armStallTimer()),
-    ];
-    armStallTimer();
+    watchCurrent();
     return completer.future.whenComplete(() {
       stallTimer?.cancel();
-      for (final subscription in subscriptions) {
-        subscription.cancel();
-      }
+      stateSubscription?.cancel();
+      progressSubscription?.cancel();
     });
   }
 
@@ -690,7 +695,7 @@ class AttachmentsService extends GetxService {
 
     controller.errorFuncs.add(() => done.completeError(controller.cancelled
         ? AttachmentDownloadCancelled()
-        : Exception('Failed to download ${attachment.transferName ?? attachment.guid}')));
+        : controller.current.failure ?? Exception('Failed to download ${attachment.transferName ?? attachment.guid}')));
     final file = await done.future;
     _adoptDownload(controller, attachment, file);
     return file;
@@ -766,6 +771,10 @@ class AttachmentsService extends GetxService {
       onComplete: onComplete,
       onError: onError,
     );
+    final guid = attachment.guid!;
+    final previousPreparation = _replacementPreparations[guid];
+    final preparationDone = Completer<void>();
+    _replacementPreparations[guid] = preparationDone.future;
 
     // Clear in-memory payload so stale bytes are not treated as a completed file.
     attachment.bytes = null;
@@ -778,12 +787,19 @@ class AttachmentsService extends GetxService {
     }
 
     try {
+      if (previousPreparation != null) await previousPreparation;
+      if (!identical(controller.current, controller)) return;
       final updateAttachment = await prepareAttachmentReplacement(attachment, deleteOriginal: true);
       if (updateAttachment) await attachment.saveAsync(null);
-      controller.release();
+      if (identical(controller.current, controller)) controller.release();
     } catch (e, s) {
       await controller.fail('re-download preparation failed', error: e, trace: s);
       rethrow;
+    } finally {
+      if (identical(_replacementPreparations[guid], preparationDone.future)) {
+        _replacementPreparations.remove(guid);
+      }
+      preparationDone.complete();
     }
   }
 
@@ -815,6 +831,7 @@ class AttachmentsService extends GetxService {
   static String _videoThumbnailPath(String filePath) => "$filePath.v2.thumbnail";
   static String _unprobedVideoThumbnailPath(String filePath) => "$filePath.v2.unprobed";
   static final _reprobedVideoPaths = <String>{};
+  static final _videoThumbnailFlights = <String, Future<String?>>{};
 
   // ffmpeg-kit min has no zscale; iall=bt2020 overrides the arib-std-b67 tags that colorspace rejects.
   static const _hdrToSdrFilter = 'colorspace=all=bt709:iall=bt2020:space=smpte170m';
@@ -883,26 +900,45 @@ class AttachmentsService extends GetxService {
   /// is probed again once per app session, then served from the unprobed file. Otherwise a new thumbnail
   /// is generated: cached there when the HDR probe succeeds, written to `$filePath.v2.unprobed` when it
   /// fails, and to a temp file when [useCachedFile] is false.
-  Future<String?> getVideoThumbnail(String filePath, {bool useCachedFile = true}) async {
+  Future<String?> getVideoThumbnail(String filePath, {bool useCachedFile = true}) {
+    if (!useCachedFile) return _generateVideoThumbnail(filePath, useCachedFile: false);
+    final existing = _videoThumbnailFlights[filePath];
+    if (existing != null) return existing;
+    final future = _generateVideoThumbnail(filePath, useCachedFile: true);
+    _videoThumbnailFlights[filePath] = future;
+    return future.whenComplete(() => _videoThumbnailFlights.remove(filePath));
+  }
+
+  Future<String?> _generateVideoThumbnail(String filePath, {required bool useCachedFile}) async {
     final cachedPath = _videoThumbnailPath(filePath);
     final unprobedPath = _unprobedVideoThumbnailPath(filePath);
+    var cachedLowRes = false;
+    var unprobedExists = false;
     if (useCachedFile) {
       final cachedExists = await File(cachedPath).exists();
-      final cachedLowRes = cachedExists && await _isLowResThumbnailFile(cachedPath);
-      if (cachedExists && !cachedLowRes) {
-        return cachedPath;
-      }
-      if (!cachedExists && await File(unprobedPath).exists() && !_reprobedVideoPaths.add(filePath)) {
+      cachedLowRes = cachedExists && await _isLowResThumbnailFile(cachedPath);
+      if (cachedExists && !cachedLowRes) return cachedPath;
+      unprobedExists = await File(unprobedPath).exists();
+      if (unprobedExists && !_reprobedVideoPaths.add(filePath)) {
+        if (cachedLowRes) await File(cachedPath).delete();
         return unprobedPath;
       }
     }
 
     final hdr = await _needsHdrToSdr(filePath);
+    if (useCachedFile && hdr == null) {
+      _reprobedVideoPaths.add(filePath);
+      if (unprobedExists) {
+        if (cachedLowRes) await File(cachedPath).delete();
+        return unprobedPath;
+      }
+    }
     final destPath = !useCachedFile
         ? join(FilesystemSvc.sysTempPath, "thumbnail_${DateTime.now().microsecondsSinceEpoch}.jpg")
         : hdr == null
             ? unprobedPath
             : cachedPath;
+    final outputPath = useCachedFile ? '$destPath.tmp.${DateTime.now().microsecondsSinceEpoch}' : destPath;
 
     final filter = _thumbnailFilter(hdr: hdr ?? false);
 
@@ -917,7 +953,7 @@ class AttachmentsService extends GetxService {
       '-frames:v', '1',
       '-q:v', '2',
       '-f', 'mjpeg',
-      destPath,
+      outputPath,
     ];
 
     try {
@@ -938,27 +974,25 @@ class AttachmentsService extends GetxService {
               tag: 'VideoThumbnail');
         }
       }
+      if (!success) {
+        if (useCachedFile && await File(outputPath).exists()) await File(outputPath).delete();
+        return unprobedExists ? unprobedPath : (cachedLowRes ? cachedPath : null);
+      }
+      if (useCachedFile) {
+        await File(outputPath).rename(destPath);
+        PaintingBinding.instance.imageCache.evict(FileImage(File(destPath)));
+        if (destPath == unprobedPath && cachedLowRes) await File(cachedPath).delete();
+        if (destPath == cachedPath && await File(unprobedPath).exists()) {
+          await File(unprobedPath).delete();
+          PaintingBinding.instance.imageCache.evict(FileImage(File(unprobedPath)));
+        }
+      }
+      return destPath;
     } catch (ex, stacktrace) {
+      if (useCachedFile && await File(outputPath).exists()) await File(outputPath).delete();
       Logger.error('ffmpeg thumbnail threw for $filePath -> $destPath', error: ex, trace: stacktrace, tag: 'VideoThumbnail');
       rethrow;
     }
-
-    if (!success) return null;
-    if (useCachedFile) {
-      // FileImage caches decoded bytes by path only, not content -- evict so a thumbnail
-      // regenerated at this same path (redownload, low-res cache-bust) isn't served stale.
-      PaintingBinding.instance.imageCache.evict(FileImage(File(destPath)));
-      if (destPath == cachedPath) {
-        final staleUnprobed = File(unprobedPath);
-        try {
-          await staleUnprobed.delete();
-        } on PathNotFoundException {
-          // Nothing was left over from a failed probe.
-        }
-        PaintingBinding.instance.imageCache.evict(FileImage(staleUnprobed));
-      }
-    }
-    return destPath;
   }
 
   /// Thumbnails were historically generated at 128px, which looks blurry now that video previews
