@@ -44,10 +44,18 @@
   whenever the list is near the top, where it did nothing. Before, the label hid in an avatar-only list
   only after a divider drag, and scrolling up brought it back.
 ## 2026-11-27 — Server password kept out of socket errors
+## 2026-11-27 — Server password kept out of logs and error text
 
+- **Logs:** the log printer now replaces every `guid` query parameter (`?guid=`, `&guid=`, or its percent-, HTML-
+  or JSON-escaped forms) with `guid=***` in each entry written from now on, message, error and stack trace
+  alike, so the console, the live log view and new log files never hold the server password from a request
+  URL. Log lines written before this update are exported as they were.
 - **Socket:** when a proxy answered without upgrading to WebSocket, the error held the full URL with
-  `guid=<server password>`, which showed in the connection error text and exported logs. Every
-  `guid=` value in a socket error is now replaced with `guid=***` before it is shown or logged.
+  `guid=<server password>`, which showed in the connection error text. The same masking now applies to
+  that text.
+- **HTTP:** the error a failed server request hands back has its message and its `HttpException` URL
+  cleaned. The error text built from a non-JSON error body, a failed send's message text and the FCM
+  registration error shown on screen are masked too, and that error text no longer includes the FCM token.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

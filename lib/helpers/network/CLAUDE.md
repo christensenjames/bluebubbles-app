@@ -7,7 +7,7 @@ Pure helpers for network operations. No UI dependencies.
 | File | What's inside |
 |------|---------------|
 | `network_helpers.dart` | `sanitizeServerAddress(url)` normalizes server URLs; `isValidServerAddress(url)` validates LAN hostnames and URLs; `getOrCreateUniqueId()` provides a persistent install ID; `getAndroidId()` provides Android's ID; `getDeviceName()` provides the device name for server registration |
-| `network_error_handler.dart` | `handleSendError(error, message)` classifies send failures and sets message error state; `failedBeforeReachingServer(error)` identifies safe retries; `httpStatusCodeOf(error)` extracts HTTP status codes |
+| `network_error_handler.dart` | `handleSendError(error, message)` classifies send failures and sets message error state; `failedBeforeReachingServer(error)` identifies safe retries; `httpStatusCodeOf(error)` extracts HTTP status codes; `redactPassword(text)` replaces the server password in a `guid=` query value with `***` |
 | `metadata_helper.dart` | `MetadataHelper` — public entry point for URL preview metadata. Thin facade over `metadata/` |
 | `metadata/` | The URL preview metadata pipeline → `metadata/CLAUDE.md` |
 | `network_tasks.dart` | `onConnect()` — called when network becomes available; triggers localhost detection, incremental sync, and socket reconnection |

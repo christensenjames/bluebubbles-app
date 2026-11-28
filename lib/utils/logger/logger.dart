@@ -9,6 +9,7 @@ import 'package:bluebubbles/utils/logger/outputs/log_stream_output.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 import 'package:path/path.dart';
+import 'package:bluebubbles/helpers/network/network_error_handler.dart';
 import 'package:universal_io/io.dart';
 import 'package:get_it/get_it.dart';
 
@@ -592,7 +593,7 @@ class _MessageFirstPrinter extends LoggerFactory.PrettyPrinter {
 
   @override
   List<String> log(LogEvent event) {
-    final lines = super.log(event);
+    final lines = super.log(event).map(redactPassword).toList();
     // A boxed event has borders between its sections; leave it as is.
     final boxed = !(excludeBox[event.level] ?? noBoxingByDefault);
     final message = event.message;
