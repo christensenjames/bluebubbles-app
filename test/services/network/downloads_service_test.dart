@@ -290,6 +290,32 @@ void main() {
       expect(old.current, same(replacement));
     });
 
+    test('staging file name ends in .part', () async {
+      final rig = _Rig();
+      rig.begin();
+      await rig.until(() => rig.requests.length == 1);
+      final savePath = rig.requests.single.savePath;
+      expect(savePath, startsWith('${rig.attachment.path}.'));
+      expect(savePath, endsWith('.part'));
+    });
+
+    test('forced re-download removes leftover staging files but keeps the active one', () async {
+      final rig = _Rig();
+      rig.begin();
+      await rig.until(() => rig.requests.length == 1);
+      final active = File(rig.requests.single.savePath);
+      final leftover = File('${rig.attachment.path}.killedid.part');
+      final unrelated = File('${rig.attachment.path}.thumb');
+      await active.parent.create(recursive: true);
+      for (final f in [active, leftover, unrelated]) {
+        await f.writeAsBytes(const [1]);
+      }
+      rig.service.startDownload(rig.attachment, forceFresh: true, isExplicitDownload: true);
+      await rig.until(() => !leftover.existsSync());
+      expect(active.existsSync(), isTrue);
+      expect(unrelated.existsSync(), isTrue);
+    });
+
     test('active cancellation fires once and completion ignores cancellation', () async {
       final rig = _Rig();
       final controller = rig.begin();

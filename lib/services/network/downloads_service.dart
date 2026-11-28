@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bluebubbles/utils/file_utils.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:bluebubbles/helpers/helpers.dart';
@@ -8,6 +10,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:path/path.dart' as p;
 import 'package:universal_io/io.dart';
 
 /// Download state for attachments
@@ -166,8 +169,35 @@ class AttachmentDownloadService extends GetxService {
       Get.delete<AttachmentDownloadController>(tag: guid);
     }
 
+    if (forceFresh && !kIsWeb) {
+      unawaited(_deleteLeftoverStaging(a, {
+        replacement._stagingPath(a.path),
+        if (previous != null) previous._stagingPath(a.path),
+      }));
+    }
 
     return Get.put(replacement, tag: a.guid!);
+  }
+
+  /// A download killed with the app leaves its `<name>.<id>.part` file behind; no controller knows its id any more.
+  Future<void> _deleteLeftoverStaging(Attachment a, Set<String> owned) async {
+    try {
+      final dir = Directory(p.dirname(a.path));
+      if (!await dir.exists()) return;
+      final prefix = "${p.basename(a.path)}.";
+      final leftovers = await dir
+          .list()
+          .where((e) {
+            final name = p.basename(e.path);
+            return e is File && name.startsWith(prefix) && name.endsWith(".part") && !owned.contains(e.path);
+          })
+          .toList();
+      for (final file in leftovers) {
+        await file.delete();
+      }
+    } catch (e, s) {
+      Logger.warn("Couldn't delete leftover staging files for ${a.guid}", error: e, trace: s);
+    }
   }
 
   void _addToQueue(AttachmentDownloadController downloader) {
@@ -226,6 +256,7 @@ class AttachmentDownloadController extends GetxController {
   AttachmentDownloadController get current => _replacement?.current ?? this;
   bool get cancelled => current._cancelled;
   final String _stagingId = randomString(20);
+  String _stagingPath(String savePath) => "$savePath.$_stagingId.part";
   bool get _needsFullResolution =>
       _isExplicitDownload && _requestedMaxSize != null && attachment.metadata?['_lowRes'] == true;
 
@@ -375,7 +406,7 @@ class AttachmentDownloadController extends GetxController {
     // as readiness, and decoding a partially-written image poisons Flutter's ImageCache
     // with a failure that sticks until the widget is disposed ("Failed to display image").
     final savePath = kIsWeb ? null : attachment.path;
-    final tempPath = savePath == null ? null : "$savePath.part.$_stagingId";
+    final tempPath = savePath == null ? null : _stagingPath(savePath);
     final Response response;
     _requestedMaxSize = null;
     try {
