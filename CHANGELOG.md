@@ -102,6 +102,9 @@
   Re-downloads preserve waiting exports, canceled downloads release the queue, and explicit saves
   avoid duplicate auto-saves. Saves and shares use the original bytes, not display conversions;
   a server response still marked resized is reported as a failed original download.
+## 2026-11-27 — Chat statistics tiles fit larger text
+
+- Chat statistics tiles now have room for their labels and captions at larger text sizes.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

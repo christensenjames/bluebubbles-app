@@ -102,6 +102,16 @@ class StatTileGrid extends StatelessWidget {
             : constraints.maxWidth >= 600
                 ? 3
                 : 2;
+        final textScaler = MediaQuery.textScalerOf(context);
+        final textTheme = context.theme.textTheme;
+        final valueStyle = textTheme.headlineSmall!;
+        final labelStyle = textTheme.bodySmall!;
+        final captionStyle = textTheme.labelSmall!;
+        // Padding, icon and gaps of M3EStatTile, the roomier of the two tiles this grid holds
+        final contentHeight = 32.0 + 28.0 + 4.0 +
+            textScaler.scale(valueStyle.fontSize!) * (valueStyle.height ?? 1.2) +
+            2 * textScaler.scale(labelStyle.fontSize!) * (labelStyle.height ?? 1.2) +
+            textScaler.scale(captionStyle.fontSize!) * (captionStyle.height ?? 1.2);
         return GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -110,7 +120,7 @@ class StatTileGrid extends StatelessWidget {
             crossAxisCount: columns,
             crossAxisSpacing: 10.0,
             mainAxisSpacing: 10.0,
-            childAspectRatio: 1.5,
+            mainAxisExtent: contentHeight,
           ),
           itemCount: tiles.length,
           itemBuilder: (context, index) => tiles[index],
