@@ -59,6 +59,9 @@ class IncrementalSyncManager extends SyncManager {
   // changes arrive in the same sync the most-recent action wins.
   Map<String, ({DateTime? dateCreated, int groupActionType})> latestPhotoChangePerChat = {};
 
+  // Kept across pages so a later page's older rename cannot replace a newer one.
+  final Map<String, ({DateTime? dateCreated, String? groupTitle})> latestNameChangePerChat = {};
+
   // A flag telling the "complete" function to save the timestamp/row ID markers.
   bool saveMarker;
   /// False for the one-time v2 change backfill, which must not fetch creation history.
@@ -162,9 +165,6 @@ class IncrementalSyncManager extends SyncManager {
   }
 
   Future<void> startV2() async {
-    // A later receipt/edit pass may return ROWIDs older than the creation marker.
-    // Never let those move the creation marker backwards.
-    lastSyncedRowId = (startRowId ?? 0) > 0 ? startRowId : null;
     _v2EndTimestamp = endTimestamp != null && endTimestamp! < syncStartedAt ? endTimestamp : syncStartedAt;
     final after = startTimestamp ?? SettingsSvc.settings.lastIncrementalSync.value;
 
@@ -233,7 +233,7 @@ class IncrementalSyncManager extends SyncManager {
             completed: guidOffset != null ? guidOffset + guids!.length : offset, total: guidTotal ?? total);
         break;
       }
-      await syncMessages(messages, previouslySynced + total);
+      await syncMessages(messages, previouslySynced + total, isNewMessagePass: dateField == null && guids == null);
       // Advance by the raw response size, even when every message was a duplicate.
       offset += messages.length;
       final fraction = total == 0 ? 1.0 : (offset / total).clamp(0.0, 1.0);
@@ -359,18 +359,13 @@ class IncrementalSyncManager extends SyncManager {
     }
   }
 
-  Future<void> syncMessages(List<dynamic> messages, int total) async {
+  Future<void> syncMessages(List<dynamic> messages, int total, {bool isNewMessagePass = true}) async {
     // If we don't get any messages return false (no more messages)
     if (messages.isEmpty) return;
 
     // Enumerate the chats into cache
     Map<String, Chat> chatCache = {};
     Map<String, List<Map<String, dynamic>>> messagesToSync = {};
-
-    // Tracks the latest group-name-change per chat, keyed by chat GUID.
-    // We keep only the latest (highest dateCreated) so that if multiple name
-    // changes arrive in the same batch the most-recent one wins.
-    final Map<String, ({DateTime? dateCreated, String? groupTitle})> latestNameChangePerChat = {};
 
     for (var msgData in messages) {
       // A historical changes-only replay must not import previously unsynced history.
@@ -394,36 +389,36 @@ class IncrementalSyncManager extends SyncManager {
         if (msg.error > 0) msg.errorMessage = serverErrorMessage(msg.error);
         messagesToSync[chat['guid']]!.add(msgData as Map<String, dynamic>);
 
-        // Save the last synced ROWID
-        if (msg.originalROWID != null && (lastSyncedRowId == null || msg.originalROWID! > lastSyncedRowId!)) {
-          lastSyncedRowId = msg.originalROWID;
-        }
-
         // Save the last synced timestamp
         if (msg.dateCreated != null &&
             (lastSyncedTimestamp == null || msg.dateCreated!.millisecondsSinceEpoch > lastSyncedTimestamp!)) {
           lastSyncedTimestamp = msg.dateCreated!.millisecondsSinceEpoch;
         }
 
-        // Track the latest group-name-change message per chat.
-        if (msg.isNameChange) {
-          final chatGuid = chat['guid'] as String;
-          final existing = latestNameChangePerChat[chatGuid];
-          final msgDate = msg.dateCreated;
-          if (existing == null ||
-              (msgDate != null && existing.dateCreated != null && msgDate.isAfter(existing.dateCreated!))) {
-            latestNameChangePerChat[chatGuid] = (dateCreated: msgDate, groupTitle: msg.groupTitle);
+        // Change passes can return rows newer than the new-message pass counted, or old rename/photo rows.
+        if (isNewMessagePass) {
+          if (msg.originalROWID != null && (lastSyncedRowId == null || msg.originalROWID! > lastSyncedRowId!)) {
+            lastSyncedRowId = msg.originalROWID;
           }
-        }
 
-        // Track the latest group-photo-change message per chat.
-        if (msg.isGroupPhotoEvent) {
-          final chatGuid = chat['guid'] as String;
-          final existing = latestPhotoChangePerChat[chatGuid];
-          final msgDate = msg.dateCreated;
-          if (existing == null ||
-              (msgDate != null && existing.dateCreated != null && msgDate.isAfter(existing.dateCreated!))) {
-            latestPhotoChangePerChat[chatGuid] = (dateCreated: msgDate, groupActionType: msg.groupActionType ?? 0);
+          if (msg.isNameChange) {
+            final chatGuid = chat['guid'] as String;
+            final existing = latestNameChangePerChat[chatGuid];
+            final msgDate = msg.dateCreated;
+            if (existing == null ||
+                (msgDate != null && existing.dateCreated != null && msgDate.isAfter(existing.dateCreated!))) {
+              latestNameChangePerChat[chatGuid] = (dateCreated: msgDate, groupTitle: msg.groupTitle);
+            }
+          }
+
+          if (msg.isGroupPhotoEvent) {
+            final chatGuid = chat['guid'] as String;
+            final existing = latestPhotoChangePerChat[chatGuid];
+            final msgDate = msg.dateCreated;
+            if (existing == null ||
+                (msgDate != null && existing.dateCreated != null && msgDate.isAfter(existing.dateCreated!))) {
+              latestPhotoChangePerChat[chatGuid] = (dateCreated: msgDate, groupActionType: msg.groupActionType ?? 0);
+            }
           }
         }
       }
@@ -464,10 +459,13 @@ class IncrementalSyncManager extends SyncManager {
     // first message's chat object.  We apply it here (after any participant
     // fetches that may have replaced chatCache entries) so that bulkSyncChats
     // receives the correct displayName and writes it to the DB.
-    for (final entry in latestNameChangePerChat.entries) {
-      final chat = chatCache[entry.key];
-      if (chat != null) {
-        chat.displayName = entry.value.groupTitle;
+    // A change page can carry a chat renamed after the new-message pass, so only that pass applies the kept rename.
+    if (isNewMessagePass) {
+      for (final entry in latestNameChangePerChat.entries) {
+        final chat = chatCache[entry.key];
+        if (chat != null) {
+          chat.displayName = entry.value.groupTitle;
+        }
       }
     }
 

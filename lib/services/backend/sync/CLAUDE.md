@@ -16,6 +16,11 @@ queries `dateField: updated`, `edited`, and `retracted` over the previous timest
 the sync start. `updated` covers delivered/read dates; the server does not accept `played`.
 All passes must succeed before saving markers. Overlapping pages/queries are deduplicated per chat
 and message snapshot, and older changed messages cannot move the ROWID or latest-message markers backwards.
+Only the new-message pass advances the ROWID marker: the receipt/edit/unsend passes can return rows created after that
+pass counted its total (phone clock ahead of the server's), and moving the marker there would skip lower ROWIDs for good.
+The latest group-name change per chat is kept for the whole run, not per page. Only the new-message pass applies group
+names and photos: the change passes and the GUID backfill can return old rename or photo rows that would overwrite the
+server's current name or force icon refetches.
 
 `server_v2_migrations.dart` runs versioned v2 backfills automatically and from Troubleshoot.
 Version 5 adds a replay of every local message to recover missed historical receipts, edits, unsends,
