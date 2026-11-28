@@ -106,6 +106,11 @@ class SocketService {
   /// appears inside the message, e.g.
   /// `Failed host lookup: 'example.com' (OS Error: ..., errno = 7)`.
   static final RegExp _hostLookupPattern = RegExp(r"Failed host lookup:\s*'([^']+)'");
+  static final RegExp _passwordPattern = RegExp(r'guid=[^&#\s"]*', caseSensitive: false);
+
+  /// The socket dials with the server password in its `guid` query, and dart:io errors can echo the URL.
+  @visibleForTesting
+  static String redactPassword(String text) => text.replaceAll(_passwordPattern, 'guid=***');
 
   // ── Connection state ───────────────────────────────────────────────────────
 
@@ -738,7 +743,7 @@ class SocketService {
         if (data is SocketException) {
           handleSocketException(data);
         } else {
-          final String details = data?.toString() ?? "Unknown error";
+          final String details = redactPassword(data?.toString() ?? "Unknown error");
           lastError.value = details;
           _logSocketError(
             signature: 'generic|$details',
@@ -767,7 +772,7 @@ class SocketService {
   }
 
   void handleSocketException(SocketException e) {
-    String msg = e.message;
+    String msg = redactPassword(e.message);
     if (msg.contains("Failed host lookup")) {
       lastError.value = "Failed to resolve hostname: ${_hostFor(e)}";
     } else if (msg.contains("Connection refused")) {
@@ -785,7 +790,7 @@ class SocketService {
     _logSocketError(
       signature: '${e.address?.host ?? ''}|${e.osError?.errorCode ?? ''}|$msg',
       message: "Socket exception: ${lastError.value}",
-      error: e,
+      error: redactPassword(e.toString()),
     );
   }
 

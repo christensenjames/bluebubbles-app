@@ -43,6 +43,11 @@
   button shows only its icon, also after scrolling to the top. The scroll-to-top arrow now hides
   whenever the list is near the top, where it did nothing. Before, the label hid in an avatar-only list
   only after a divider drag, and scrolling up brought it back.
+## 2026-11-27 — Server password kept out of socket errors
+
+- **Socket:** when a proxy answered without upgrading to WebSocket, the error held the full URL with
+  `guid=<server password>`, which showed in the connection error text and exported logs. Every
+  `guid=` value in a socket error is now replaced with `guid=***` before it is shown or logged.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 
