@@ -212,8 +212,16 @@ class StorageActions {
     return false;
   }
 
-  /// Every regenerable file: thumbnails, partial downloads, format
-  /// conversions, and the downsampled inline previews (`<name>.preview.qNN.jpg`,
+  /// Requires the source file beside it, so a received file itself named `*.v2.unprobed` stays an original.
+  static bool _isUnprobedCompanion(String name, List<File> siblings) {
+    const suffix = '.v2.unprobed';
+    if (!name.endsWith(suffix)) return false;
+    final base = name.substring(0, name.length - suffix.length);
+    return siblings.any((f) => p.basename(f.path) == base);
+  }
+
+  /// Every regenerable file: thumbnails, `.v2.unprobed` video thumbnail companions, partial downloads,
+  /// format conversions, and the downsampled inline previews (`<name>.preview.qNN.jpg`,
   /// plus any `.tmp.jpg` left behind by a generation killed mid-write — the
   /// `.preview.` check covers those).
   ///
@@ -226,6 +234,7 @@ class StorageActions {
         name.endsWith('.part') ||
         name.endsWith('.tmp') ||
         name.contains('.preview.') ||
+        _isUnprobedCompanion(name, siblings) ||
         _isConvertedImage(name, siblings);
   }
 
