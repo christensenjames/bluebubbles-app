@@ -223,6 +223,7 @@ class StorageActions {
   /// as originals and survive "delete thumbnails & conversions".
   static bool _isDerived(String name, List<File> siblings) {
     return name.endsWith('.thumbnail') ||
+        name.endsWith('.unprobed') ||
         name.endsWith('.part') ||
         name.endsWith('.tmp') ||
         name.contains('.preview.') ||

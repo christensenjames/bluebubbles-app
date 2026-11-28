@@ -608,7 +608,8 @@ class AttachmentsService extends GetxService {
       final convertedPaths = {attachment.convertedPath, attachment.legacyConvertedPath};
       final pathsToDelete = {
         _videoThumbnailPath(attachment.path),
-        for (final path in convertedPaths) _videoThumbnailPath(path),
+        _unprobedVideoThumbnailPath(attachment.path),
+        for (final path in convertedPaths) ...[_videoThumbnailPath(path), _unprobedVideoThumbnailPath(path)],
         if (deleteOriginal) attachment.path,
         if (deleteOriginal) "${attachment.path}.part",
         for (final path in convertedPaths)
@@ -705,6 +706,7 @@ class AttachmentsService extends GetxService {
 
   // .v2: v1 HDR thumbnails were extracted unconverted.
   static String _videoThumbnailPath(String filePath) => "$filePath.v2.thumbnail";
+  static String _unprobedVideoThumbnailPath(String filePath) => "$filePath.v2.unprobed";
 
   // ffmpeg-kit min has no zscale; iall=bt2020 overrides the arib-std-b67 tags that colorspace rejects.
   static const _hdrToSdrFilter = 'colorspace=all=bt709:iall=bt2020:space=smpte170m';
@@ -769,9 +771,9 @@ class AttachmentsService extends GetxService {
   /// Generates (or reuses) a video thumbnail and returns the path to it on disk -- never loads
   /// the decoded thumbnail into memory as bytes, so callers must render it via [Image.file].
   ///
-  /// When [useCachedFile] is true and the HDR probe succeeds, the thumbnail is written next to
-  /// the source video at `$filePath.v2.thumbnail` and reused across calls. Otherwise, a one-off
-  /// thumbnail is written to the system temp directory.
+  /// A usable `$filePath.v2.thumbnail` is reused without probing. Otherwise a new thumbnail is
+  /// generated: cached there when the HDR probe succeeds, written to `$filePath.v2.unprobed` when
+  /// it fails, and to a temp file when [useCachedFile] is false.
   Future<String?> getVideoThumbnail(String filePath, {bool useCachedFile = true}) async {
     final cachedPath = _videoThumbnailPath(filePath);
     if (useCachedFile) {
@@ -783,11 +785,11 @@ class AttachmentsService extends GetxService {
     }
 
     final hdr = await _needsHdrToSdr(filePath);
-    final cacheThumbnail = useCachedFile && hdr != null;
-    final destPath = cacheThumbnail
-        ? cachedPath
-        : join(FilesystemSvc.sysTempPath,
-            "${basenameWithoutExtension(filePath)}_${DateTime.now().microsecondsSinceEpoch}.thumbnail.jpg");
+    final destPath = !useCachedFile
+        ? join(FilesystemSvc.sysTempPath, "thumbnail_${DateTime.now().microsecondsSinceEpoch}.jpg")
+        : hdr == null
+            ? _unprobedVideoThumbnailPath(filePath)
+            : cachedPath;
 
     final filter = _thumbnailFilter(hdr: hdr ?? false);
 
@@ -803,8 +805,8 @@ class AttachmentsService extends GetxService {
           '-vf', filter,
           '-frames:v', '1',
           '-q:v', '2',
-          // Forces the output muxer -- the cached dest path has no image extension for ffmpeg to
-          // infer a format from.
+          // Forces the output muxer -- the cached and unprobed dest paths have no image extension
+          // for ffmpeg to infer a format from.
           '-f', 'mjpeg',
           destPath,
         ]);
@@ -834,7 +836,7 @@ class AttachmentsService extends GetxService {
     }
 
     if (!success) return null;
-    if (cacheThumbnail) {
+    if (useCachedFile) {
       // FileImage caches decoded bytes by path only, not content -- evict so a thumbnail
       // regenerated at this same path (redownload, low-res cache-bust) isn't served stale.
       PaintingBinding.instance.imageCache.evict(FileImage(File(destPath)));
