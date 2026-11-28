@@ -25,28 +25,16 @@ MessagesService? maybeFindMessagesSvc(String chatGuid) =>
 
 /// Re-downloads [attachment] through its conversation's service when one is registered, so the conversation row
 /// resets and follows the new download; otherwise through [AttachmentsSvc] alone.
-Future<void> redownloadAttachmentFromViewer(
-  Attachment attachment, {
-  Function(PlatformFile)? onComplete,
-  Function()? onError,
-}) {
+Future<void> redownloadAttachmentFromViewer(Attachment attachment,
+    {Function(PlatformFile)? onComplete, Function()? onError}) {
   final message = attachment.message.target;
   final chatGuid = message?.chat.target?.guid;
   final messageGuid = message?.guid;
   final service = chatGuid == null ? null : maybeFindMessagesSvc(chatGuid);
   if (service != null && messageGuid != null) {
-    return service.redownloadAttachment(
-      messageGuid,
-      attachment,
-      onComplete: onComplete,
-      onError: onError,
-    );
+    return service.redownloadAttachment(messageGuid, attachment, onComplete: onComplete, onError: onError);
   }
-  return AttachmentsSvc.redownloadAttachment(
-    attachment,
-    onComplete: onComplete,
-    onError: onError,
-  );
+  return AttachmentsSvc.redownloadAttachment(attachment, onComplete: onComplete, onError: onError);
 }
 
 MessagesService ensureMessagesSvc(String chatGuid) =>
@@ -558,7 +546,6 @@ class MessagesService extends GetxController {
 
     final content = AttachmentsSvc.getContent(
       attachment,
-      isExplicitDownload: false,
       onComplete: (PlatformFile file) {
         _onAttachmentDownloadComplete(messageGuid, attachment.guid!, file);
       },
@@ -610,7 +597,7 @@ class MessagesService extends GetxController {
   void _startAttachmentDownload(
     String messageGuid,
     Attachment attachment, {
-    bool isExplicitDownload = false,
+    required bool isExplicitDownload,
     bool forceFresh = false,
     Function(PlatformFile)? onComplete,
     Function()? onError,
@@ -669,7 +656,6 @@ class MessagesService extends GetxController {
     }
     final attGuid = attachment.guid!;
 
-
     // 1. Reset the AttachmentState so the UI drops the resolved file
     //    immediately and shows the downloading widget instead.
     final attState = messageStates[messageGuid]?.getAttachmentState(attGuid);
@@ -682,13 +668,10 @@ class MessagesService extends GetxController {
 
     // 2. Delete local files, reset DB flag, and register a new controller.
     try {
-      await AttachmentsSvc.redownloadAttachment(
-        attachment,
-        onComplete: onComplete,
-        onError: onError,
-      );
+      await AttachmentsSvc.redownloadAttachment(attachment, onComplete: onComplete, onError: onError);
     } catch (e, s) {
       Logger.error('redownloadAttachment failed for $attGuid', error: e, trace: s, tag: 'MessagesService');
+      return;
     }
 
     // 3. Wire the freshly created controller into the state machine so the

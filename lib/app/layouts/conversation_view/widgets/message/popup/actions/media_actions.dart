@@ -50,6 +50,7 @@ Future<void> openAttachmentWeb(MessagePopupActionContext ctx) async {
 
 Future<void> openInImageViewer(MessagePopupActionContext ctx) async {
   try {
+    ctx.popDetails();
     final content = await AttachmentsSvc.resolveExplicitFile(ctx.part.attachments.first);
     if (content == null || isNullOrEmptyString(content.path)) {
       ctx.showSnack("Open Error", "Failed to find image file path!", type: SnackbarType.error);
@@ -57,10 +58,7 @@ Future<void> openInImageViewer(MessagePopupActionContext ctx) async {
     }
 
     final response = await OpenFilex.open(content.path!, type: ctx.part.attachments.first.mimeType);
-    if (response.type == ResultType.done) {
-      ctx.popDetails();
-      return;
-    }
+    if (response.type == ResultType.done) return;
 
     if (response.type == ResultType.noAppToOpen) {
       ctx.showSnack("Open Error", "No app found to open this image!", type: SnackbarType.error);
@@ -288,16 +286,19 @@ void refreshPreview(MessagePopupActionContext ctx) {
 
 Future<void> sharePart(MessagePopupActionContext ctx) async {
   try {
+    ctx.popDetails();
     if (ctx.part.attachments.isNotEmpty && !ctx.part.hasInlineAttachments && !ctx.message.isLegacyUrlPreview) {
       final files = await Future.wait(ctx.part.attachments.map(AttachmentsSvc.resolveExplicitFile));
       final paths = files.map((file) => file?.path).nonNulls.toList();
+      if (paths.length < ctx.part.attachments.length) {
+        ctx.showSnack("Share Error", "Not every attachment could be shared.", type: SnackbarType.error);
+      }
       if (paths.isNotEmpty) Share.files(paths);
     } else if (!isNullOrEmpty(ctx.part.text)) {
       Share.text(ctx.part.hasInlineAttachments ? withoutInlineAttachments(ctx.part.text!) : ctx.part.text!);
     }
-    ctx.popDetails();
   } on AttachmentDownloadCancelled {
-    ctx.showSnack("Share", "Download canceled", type: SnackbarType.info);
+    ctx.showSnack("Download canceled", "The attachment download was canceled.", type: SnackbarType.info);
   } catch (ex, trace) {
     Logger.error("Failed to share attachment", error: ex, trace: trace, tag: 'MessagePopup');
     ctx.showSnack("Share Error", "Failed to download attachment!", type: SnackbarType.error);

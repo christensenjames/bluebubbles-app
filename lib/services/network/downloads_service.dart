@@ -42,39 +42,9 @@ class AttachmentDownloadCancelled implements Exception {
   String toString() => 'Download canceled';
 }
 
-typedef AttachmentDownloadRequest = Future<Response> Function(
-  String guid, {
-  void Function(int, int)? onReceiveProgress,
-  int? maxSize,
-  CancelToken? cancelToken,
-  String? savePath,
-});
-
 class AttachmentDownloadService extends GetxService {
   final RxList<String> downloaders = <String>[].obs;
   final Map<String, List<AttachmentDownloadController>> _downloaders = {};
-  final Future<List<ConnectivityResult>> Function() _checkConnectivity;
-  final bool Function() _lowQualityImagesOnCellular;
-  final AttachmentDownloadRequest _downloadRequest;
-  final Future<void> Function(Attachment) _saveAttachment;
-
-  AttachmentDownloadService({
-    Future<List<ConnectivityResult>> Function()? checkConnectivity,
-    bool Function()? lowQualityImagesOnCellular,
-    AttachmentDownloadRequest? downloadRequest,
-    Future<void> Function(Attachment)? saveAttachment,
-  })  : _checkConnectivity = checkConnectivity ?? Connectivity().checkConnectivity,
-        _lowQualityImagesOnCellular =
-            lowQualityImagesOnCellular ?? (() => SettingsSvc.settings.lowQualityImagesOnCellular.value),
-        _downloadRequest = downloadRequest ??
-            ((guid, {onReceiveProgress, maxSize, cancelToken, savePath}) => HttpSvc.attachment.download(
-                  guid,
-                  onReceiveProgress: onReceiveProgress,
-                  maxSize: maxSize,
-                  cancelToken: cancelToken,
-                  savePath: savePath,
-                )),
-        _saveAttachment = saveAttachment ?? ((a) => a.saveAsync(a.message.target));
 
   bool _isActiveState(AttachmentDownloadState state) {
     return state == AttachmentDownloadState.queued ||
@@ -276,8 +246,7 @@ class AttachmentDownloadController extends GetxController {
   /// they'd otherwise both proceed to issue their own GET for the same file.
   bool _fetchStarted = false;
 
-  /// Set once this download has been failed, so the request-level `catchError`
-  /// and the checks that follow it can't run the error path twice.
+  /// Set once the download fails or is canceled; later checks stop work and the error path runs once.
   bool _failed = false;
 
   /// A 404 tries [_repairStaleGuid] once per controller.
@@ -304,6 +273,10 @@ class AttachmentDownloadController extends GetxController {
     _deferred = false;
     AttachmentDownloader._fetchNext();
   }
+
+  /// Fails a download that never started as an error, not a user cancel, so waiting exports report the real failure.
+  Future<void> fail(String reason, {Object? error, StackTrace? trace}) =>
+      _failDownload(null, reason, error: error, trace: trace);
 
   void cancel({AttachmentDownloadController? replacement}) {
     if (_failed || state.value == AttachmentDownloadState.complete) return;
@@ -332,12 +305,7 @@ class AttachmentDownloadController extends GetxController {
       trace: trace,
     );
 
-    if (!kIsWeb && tempPath != null) {
-      try {
-        final tempFile = File(tempPath);
-        if (await tempFile.exists()) await tempFile.delete();
-      } catch (_) {}
-    }
+    await _discardTemp(tempPath);
 
     state.value = AttachmentDownloadState.error;
     _notifyErrors();
@@ -411,11 +379,11 @@ class AttachmentDownloadController extends GetxController {
     _requestedMaxSize = null;
     try {
       if (!_isExplicitDownload &&
-          AttachmentDownloader._lowQualityImagesOnCellular() &&
+          SettingsSvc.settings.lowQualityImagesOnCellular.value &&
           !kIsWeb &&
           attachment.mimeStart == "image" &&
           attachment.mimeType != "image/gif") {
-        final connectivity = await AttachmentDownloader._checkConnectivity();
+        final connectivity = await Connectivity().checkConnectivity();
         if (!_isExplicitDownload &&
             !connectivity.contains(ConnectivityResult.wifi) &&
             !connectivity.contains(ConnectivityResult.ethernet)) {
@@ -423,7 +391,7 @@ class AttachmentDownloadController extends GetxController {
         }
       }
       if (_failed) return;
-      response = await AttachmentDownloader._downloadRequest(
+      response = await HttpSvc.attachment.download(
         attachment.guid!,
         savePath: tempPath,
         maxSize: _requestedMaxSize,
@@ -463,7 +431,7 @@ class AttachmentDownloadController extends GetxController {
     if (response.headers.value("x-bb-resized") != null) {
       attachment.metadata = {...?attachment.metadata, '_lowRes': true};
       try {
-        await AttachmentDownloader._saveAttachment(attachment);
+        await attachment.saveAsync(attachment.message.target);
       } catch (e, s) {
         await _failDownload(tempPath, "saving resized status failed", error: e, trace: s);
         return;
@@ -479,7 +447,7 @@ class AttachmentDownloadController extends GetxController {
       processed = await _processDownloadedFile(response, savePath, tempPath);
       if (!_failed && processed != null && !_needsFullResolution) {
         attachment.isDownloaded = true;
-        await AttachmentDownloader._saveAttachment(attachment);
+        await attachment.saveAsync(attachment.message.target);
       }
     } catch (e, s) {
       await _failDownload(tempPath, "post-processing failed", error: e, trace: s);
@@ -503,7 +471,6 @@ class AttachmentDownloadController extends GetxController {
       return;
     }
 
-
     file.value = processed;
     state.value = AttachmentDownloadState.complete;
 
@@ -526,12 +493,16 @@ class AttachmentDownloadController extends GetxController {
       Logger.error("Post-download handling failed for ${attachment.guid}", error: e, trace: s);
     }
   }
+
   Future<void> _discardTemp(String? path) async {
     if (path == null || kIsWeb) return;
-    final temp = File(path);
-    if (await temp.exists()) await temp.delete();
+    try {
+      final temp = File(path);
+      if (await temp.exists()) await temp.delete();
+    } catch (e, s) {
+      Logger.warn("Couldn't delete staging file $path", error: e, trace: s);
+    }
   }
-
 
   Future<PlatformFile?> _processDownloadedFile(Response response, String? savePath, String? tempPath) async {
     attachment.webUrl = response.requestOptions.path;
@@ -565,7 +536,7 @@ class AttachmentDownloadController extends GetxController {
       if (_failed) return null;
 
       if (tempPath != null && savePath != null) {
-        File(tempPath).renameSync(savePath);
+        await moveFile(File(tempPath), savePath);
       }
     }
 

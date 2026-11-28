@@ -207,7 +207,7 @@ class AttachmentsService extends GetxService {
     final needsOriginal =
         localFileExists &&
         isExplicitDownload &&
-        (AttachmentDownloader.getController(attachment.guid) != null || _isCachedLowRes(attachment));
+        (AttachmentDownloader.getController(attachment.guid) != null || _syncLowResFlag(attachment));
 
     // Prefer local file presence over the persisted flag because isDownloaded can
     // drift out of sync with filesystem state (e.g. failed display / stale DB flag).
@@ -386,11 +386,9 @@ class AttachmentsService extends GetxService {
   Future<PlatformFile?> _resolveForSave(Attachment attachment) {
     final content = getContent(attachment, autoDownload: false, isExplicitDownload: true, suppressAutoSave: true);
     if (content is PlatformFile) {
+      final local = _localOriginal(attachment);
+      if (local != null) return Future.value(local);
       if (kIsWeb || attachment.guid == null || attachment.guid!.startsWith('temp')) return Future.value(content);
-      final original = File(attachment.path);
-      if (original.existsSync()) {
-        return Future.value(PlatformFile(name: attachment.transferName!, path: original.path, size: original.lengthSync()));
-      }
     }
     if (attachment.guid == null || attachment.guid!.startsWith("temp")) return Future.value(null);
 
@@ -405,8 +403,7 @@ class AttachmentsService extends GetxService {
       isExplicitDownload: true,
       suppressAutoSave: true,
       onComplete: (PlatformFile file) {
-        _copyDownloadedProperties(controller.current.attachment, attachment);
-        _publishDownload(controller.current.attachment, file);
+        _adoptDownload(controller, attachment, file);
         finish(file);
       },
       onError: () => finish(null),
@@ -608,7 +605,6 @@ class AttachmentsService extends GetxService {
       if (guid == null || !_upgradingAttachmentGuids.add(guid)) continue;
       AttachmentDownloader.startDownload(
         attachment,
-        isExplicitDownload: false,
         onComplete: (file) {
           _upgradingAttachmentGuids.remove(guid);
           _publishDownload(attachment, file);
@@ -639,7 +635,19 @@ class AttachmentsService extends GetxService {
     state.updateResolvedFileInternal(file);
   }
 
-  bool _isCachedLowRes(Attachment attachment) {
+  PlatformFile? _localOriginal(Attachment attachment) {
+    if (kIsWeb || attachment.guid == null || attachment.guid!.startsWith('temp')) return null;
+    final original = File(attachment.path);
+    if (!original.existsSync()) return null;
+    return PlatformFile(name: attachment.transferName!, path: original.path, size: original.lengthSync());
+  }
+
+  void _adoptDownload(AttachmentDownloadController controller, Attachment caller, PlatformFile file) {
+    _copyDownloadedProperties(controller.current.attachment, caller);
+    _publishDownload(controller.current.attachment, file);
+  }
+
+  bool _syncLowResFlag(Attachment attachment) {
     // The caller's on-screen instance can predate the resized download; the stored row is current.
     final stored = Database.runInTransaction(TxMode.read, () {
       final query = Database.attachments.query(Attachment_.guid.equals(attachment.guid!)).build();
@@ -654,42 +662,37 @@ class AttachmentsService extends GetxService {
     return true;
   }
 
-  /// File for an explicit Download/Share: the resolved local original, or the file from the original-resolution
-  /// transfer this joins or starts. [current] is the fallback for content without a server file (picked or sending).
-  /// Null when there is nothing to export. Throws when the transfer fails.
+  /// Original file for an explicit export, downloading it if needed; falls back to [current] and throws on failure.
   Future<PlatformFile?> resolveExplicitFile(Attachment attachment, {PlatformFile? current, bool forSave = false}) async {
     final done = Completer<PlatformFile>();
-    dynamic content = getContent(
+    final content = getContent(
       attachment,
       autoDownload: true,
       isExplicitDownload: true,
       suppressAutoSave: forSave,
       onComplete: done.complete,
     );
-    if (content is! AttachmentDownloadController) {
-      if (content is PlatformFile && !kIsWeb && attachment.guid != null && !attachment.guid!.startsWith('temp')) {
-        final original = File(attachment.path);
-        if (original.existsSync()) {
-          return PlatformFile(name: attachment.transferName!, path: original.path, size: original.lengthSync());
-        }
-        content = AttachmentDownloader.startDownload(
-          attachment,
-          isExplicitDownload: true,
-          suppressAutoSave: forSave,
-          onComplete: done.complete,
-        );
-      } else {
-        return current ?? (content is PlatformFile ? content : null);
-      }
+    final AttachmentDownloadController controller;
+    if (content is AttachmentDownloadController) {
+      controller = content;
+    } else if (content is PlatformFile && !kIsWeb && attachment.guid != null && !attachment.guid!.startsWith('temp')) {
+      final local = _localOriginal(attachment);
+      if (local != null) return local;
+      controller = AttachmentDownloader.startDownload(
+        attachment,
+        isExplicitDownload: true,
+        suppressAutoSave: forSave,
+        onComplete: done.complete,
+      );
+    } else {
+      return current ?? (content is PlatformFile ? content : null);
     }
 
-    final controller = content;
     controller.errorFuncs.add(() => done.completeError(controller.cancelled
         ? AttachmentDownloadCancelled()
         : Exception('Failed to download ${attachment.transferName ?? attachment.guid}')));
     final file = await done.future;
-    _copyDownloadedProperties(controller.current.attachment, attachment);
-    _publishDownload(controller.current.attachment, file);
+    _adoptDownload(controller, attachment, file);
     return file;
   }
 
@@ -764,7 +767,6 @@ class AttachmentsService extends GetxService {
       onError: onError,
     );
 
-
     // Clear in-memory payload so stale bytes are not treated as a completed file.
     attachment.bytes = null;
 
@@ -779,8 +781,8 @@ class AttachmentsService extends GetxService {
       final updateAttachment = await prepareAttachmentReplacement(attachment, deleteOriginal: true);
       if (updateAttachment) await attachment.saveAsync(null);
       controller.release();
-    } catch (_) {
-      AttachmentDownloader.clearControllerForGuid(attachment.guid!);
+    } catch (e, s) {
+      await controller.fail('re-download preparation failed', error: e, trace: s);
       rethrow;
     }
   }

@@ -6,9 +6,13 @@ import 'package:bluebubbles/app/state/chat_state.dart';
 import 'package:bluebubbles/app/state/message_state.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/helpers/types/constants.dart';
+import 'package:bluebubbles/services/backend/actions/attachment_actions.dart';
+import 'package:bluebubbles/services/isolates/global_isolate.dart';
+import 'package:bluebubbles/services/network/api/attachment_api.dart';
+import 'package:bluebubbles/services/network/api/message_api.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
@@ -16,15 +20,31 @@ import 'package:get_it/get_it.dart';
 import 'package:universal_io/io.dart';
 import '../../helpers/test_database.dart';
 
-
 void main() {
+  late ConnectivityPlatform defaultConnectivity;
+  late AttachmentDownloadService defaultDownloader;
+  late AttachmentsService defaultAttachments;
+
+  setUpAll(() async {
+    await openTestDatabase();
+    defaultConnectivity = ConnectivityPlatform.instance;
+    defaultDownloader = AttachmentDownloader;
+    defaultAttachments = AttachmentsSvc;
+  });
+
+  tearDownAll(() {
+    ConnectivityPlatform.instance = defaultConnectivity;
+    AttachmentDownloader = defaultDownloader;
+    AttachmentsSvc = defaultAttachments;
+  });
 
   group('AttachmentDownloadController explicit promotion', () {
     late Directory attachmentsDir;
 
     setUp(() {
+      Database.reset();
       attachmentsDir = Directory.systemTemp.createTempSync('downloads_service_test');
-      GetIt.I.registerSingleton<BaseLogger>(_FakeLogger());
+      if (!GetIt.I.isRegistered<BaseLogger>()) GetIt.I.registerSingleton<BaseLogger>(_FakeLogger());
       GetIt.I.registerSingleton<SettingsService>(_FakeSettingsService());
       GetIt.I.registerSingleton<FilesystemService>(_FakeFilesystemService(attachmentsDir.path));
       GetIt.I.registerSingleton<ChatsService>(_FakeChatsService());
@@ -35,6 +55,7 @@ void main() {
       await GetIt.I.reset();
       attachmentsDir.deleteSync(recursive: true);
     });
+
     test('explicit image downloads skip cellular resizing', () async {
       var connectivityChecks = 0;
       final rig = _Rig(checkConnectivity: () async {
@@ -63,7 +84,6 @@ void main() {
       await rig.until(() => rig.completions.isNotEmpty);
     });
 
-
     test('promotion before sizing issues one full-size request and one completion', () async {
       final connectivity = Completer<List<ConnectivityResult>>();
       final rig = _Rig(checkConnectivity: () => connectivity.future);
@@ -79,6 +99,36 @@ void main() {
 
       rig.expectSingleFinalCompletion(size: _fullBytes);
       expect(rig.requests, hasLength(1));
+      expect(rig.attachment.metadata?['_lowRes'], isNot(true));
+    });
+
+    test('promotion during a capped transfer that is not resized completes without a second request', () async {
+      final rig = _Rig();
+
+      final controller = rig.begin();
+      await rig.until(() => rig.requests.length == 1);
+      expect(rig.requests.single.maxSize, 1280);
+      expect(rig.join(), same(controller));
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+
+      expect(rig.requests, hasLength(1));
+      rig.expectSingleFinalCompletion(size: _fullBytes);
+      expect(rig.attachment.metadata?['_lowRes'], isNot(true));
+    });
+
+    test('a stale resized flag is cleared by an unresized response instead of triggering a retry', () async {
+      final rig = _Rig();
+      rig.attachment.metadata = {'_lowRes': true};
+
+      final controller = rig.begin();
+      await rig.until(() => rig.requests.length == 1);
+      expect(rig.join(), same(controller));
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+
+      expect(rig.requests, hasLength(1));
+      rig.expectSingleFinalCompletion(size: _fullBytes);
       expect(rig.attachment.metadata?['_lowRes'], isNot(true));
     });
 
@@ -209,6 +259,7 @@ void main() {
 
     test('resized status is saved before publication when the original retry fails', () async {
       final rig = _Rig();
+
       final controller = rig.begin();
       await rig.until(() => rig.requests.isNotEmpty);
       rig.join();
@@ -237,12 +288,14 @@ void main() {
       rig.begin(explicit: true);
       await rig.until(() => rig.requests.length == 2);
       rig.attachmentsService.loadGate!.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await rig.requests.last.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
       expect(errors, 1);
       expect(old.state.value, AttachmentDownloadState.error);
       expect(rig.requests, hasLength(2));
-      await rig.requests.last.finish();
-      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.size, _fullBytes);
+      expect(await File(rig.attachment.path).length(), _fullBytes);
+      expect(rig.attachment.metadata?['_lowRes'], isNot(true));
     });
 
     test('canceling a queued download settles an explicit export', () async {
@@ -262,7 +315,7 @@ void main() {
       GetIt.I<SettingsService>().settings.maxConcurrentDownloads.value = 1;
       rig.begin();
       await rig.until(() => rig.requests.length == 1);
-      final next = Attachment(guid: 'next-guid', mimeType: 'image/jpeg', transferName: 'next.jpg');
+      final next = Attachment(guid: 'next-guid', mimeType: 'image/jpeg', transferName: 'next.jpg', isOutgoing: false);
       final queued = rig.service.startDownload(next, isExplicitDownload: true);
       expect(queued.state.value, AttachmentDownloadState.queued);
       rig.service.clearControllerForGuid(rig.attachment.guid!);
@@ -285,6 +338,7 @@ void main() {
       await rig.requests.first.finish(resized: true);
       await rig.requests.last.finish();
       await rig.until(() => replacement.state.value == AttachmentDownloadState.complete);
+      await rig.until(() => !File(rig.requests.first.savePath).existsSync());
       expect(errors, 0);
       expect(rig.completions.single.size, _fullBytes);
       expect(old.current, same(replacement));
@@ -325,13 +379,12 @@ void main() {
       controller.cancel();
       expect(rig.requests.first.token!.isCancelled, isTrue);
       rig.requests.first.response.completeError(Exception('canceled'));
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(errors, 1);
-      expect(controller.state.value, AttachmentDownloadState.error);
       final completed = rig.service.startDownload(rig.attachment, isExplicitDownload: true);
       await rig.until(() => rig.requests.length == 2);
       await rig.requests.last.finish();
       await rig.until(() => completed.state.value == AttachmentDownloadState.complete);
+      expect(errors, 1);
+      expect(controller.state.value, AttachmentDownloadState.error);
       completed.errorFuncs.add(() => errors++);
       completed.cancel();
       expect(completed.state.value, AttachmentDownloadState.complete);
@@ -358,7 +411,7 @@ void main() {
       rig.requests.last.response.completeError(Exception('stop GIF test'));
       await rig.until(() => gif.state.value == AttachmentDownloadState.error);
       rig.attachment.mimeType = 'image/jpeg';
-      rig.lowQuality = false;
+      GetIt.I<SettingsService>().settings.lowQualityImagesOnCellular.value = false;
       final disabled = rig.begin();
       await rig.until(() => rig.requests.length == 2);
       expect(rig.requests.last.maxSize, isNull);
@@ -371,19 +424,22 @@ void main() {
       final messages = MessagesService('chat-guid');
       messages.startAttachmentDownload('message-guid', rig.attachment);
       await rig.until(() => rig.requests.isNotEmpty);
+      final controller = rig.service.getController(rig.attachment.guid)!;
       expect(rig.requests.single.maxSize, isNull);
       await rig.requests.single.finish();
-      await rig.until(() => rig.service.getController(rig.attachment.guid) == null);
+      await rig.until(() => controller.state.value == AttachmentDownloadState.complete);
     });
+
     test('automatic message loading keeps the cellular size limit', () async {
       final rig = _Rig();
       final messages = MessagesService('chat-guid');
       messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
       await messages.loadAttachmentContent('message-guid', rig.attachment);
       await rig.until(() => rig.requests.isNotEmpty);
+      final controller = rig.service.getController(rig.attachment.guid)!;
       expect(rig.requests.single.maxSize, 1280);
       await rig.requests.single.finish();
-      await rig.until(() => rig.service.getController(rig.attachment.guid) == null);
+      await rig.until(() => controller.state.value == AttachmentDownloadState.complete);
     });
 
     test('redownload reserves its controller while deleting cached files', () async {
@@ -406,6 +462,62 @@ void main() {
       expect(rig.completions.single.size, _fullBytes);
     });
 
+    test('failed re-download preparation reports one error, starts no download and frees the queue', () async {
+      final rig = _Rig();
+      rig.attachmentsService.replacementError = Exception('disk full');
+      var errors = 0;
+      await expectLater(
+        AttachmentsSvc.redownloadAttachment(rig.attachment, onError: () => errors++),
+        throwsA(isA<Exception>()),
+      );
+      expect(errors, 1);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+
+      final next = Attachment(guid: 'next-guid', mimeType: 'image/jpeg', transferName: 'next.jpg', isOutgoing: false);
+      final queued = rig.service.startDownload(next, isExplicitDownload: true);
+      await rig.until(() => rig.requests.length == 1);
+      expect(rig.requests.single.guid, 'next-guid');
+      await rig.requests.single.finish();
+      await rig.until(() => queued.state.value == AttachmentDownloadState.complete);
+    });
+
+    test('a failed re-download preparation does not start a second download from the conversation', () async {
+      final rig = _Rig();
+      rig.attachmentsService.replacementError = Exception('disk full');
+      var errors = 0;
+      final messages = MessagesService('chat-guid');
+      await messages.redownloadAttachment('message-guid', rig.attachment, onError: () => errors++);
+      expect(errors, 1);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+    });
+
+    test('a 404 whose guid cannot be repaired fails once without a second request', () async {
+      final rig = _Rig();
+      rig.attachment.message.target = Message(guid: 'message-guid');
+      var fetches = 0;
+      rig.onFetchOne = (_) async {
+        fetches++;
+        return Response(
+          requestOptions: RequestOptions(path: ''),
+          statusCode: 200,
+          data: {
+            'data': {'attachments': []},
+          },
+        );
+      };
+      var errors = 0;
+      final controller = rig.begin();
+      controller.errorFuncs.add(() => errors++);
+      await rig.until(() => rig.requests.length == 1);
+      rig.requests.single.response.completeError(_notFound());
+      await rig.until(() => controller.state.value == AttachmentDownloadState.error);
+      expect(fetches, 1);
+      expect(errors, 1);
+      expect(rig.requests, hasLength(1));
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+    });
 
     test('promoted original waits behind another active download', () async {
       final rig = _Rig();
@@ -416,7 +528,12 @@ void main() {
       rig.join();
       await rig.requests.first.finish(resized: true);
       await rig.until(() => rig.attachmentsService.loadCalls == 1);
-      final other = Attachment(guid: 'other-guid', mimeType: 'image/jpeg', transferName: 'other.jpg');
+      final other = Attachment(
+        guid: 'other-guid',
+        mimeType: 'image/jpeg',
+        transferName: 'other.jpg',
+        isOutgoing: false,
+      );
       final second = rig.service.startDownload(other, isExplicitDownload: true);
       await rig.until(() => rig.requests.length == 2);
       rig.attachmentsService.loadGate!.complete();
@@ -433,12 +550,9 @@ void main() {
 
   group('explicit exports', () {
     late Directory attachmentsDir;
-    setUpAll(() async {
-      await openTestDatabase();
-      isIsolateOverride = true;
-    });
     setUp(() {
       Database.reset();
+      isIsolateOverride = true;
       attachmentsDir = Directory.systemTemp.createTempSync('downloads_export_test');
       if (!GetIt.I.isRegistered<BaseLogger>()) GetIt.I.registerSingleton<BaseLogger>(_FakeLogger());
       GetIt.I.registerSingleton<SettingsService>(_FakeSettingsService());
@@ -448,6 +562,7 @@ void main() {
       GetIt.I.registerSingleton<ChatsService>(_FakeChatsService());
     });
     tearDown(() async {
+      isIsolateOverride = false;
       Get.reset();
       await GetIt.I.reset();
       attachmentsDir.deleteSync(recursive: true);
@@ -455,7 +570,6 @@ void main() {
 
     test('cached resized file with stale caller metadata is replaced before export', () async {
       final rig = _Rig();
-      rig.saveToDatabase = true;
       rig.attachment.metadata = {'_lowRes': true};
       final id = Database.attachments.put(rig.attachment);
       final caller = Database.attachments.get(id)!..metadata = null;
@@ -493,7 +607,6 @@ void main() {
 
     test('bulk save joins an automatic transfer and exports the original once', () async {
       final rig = _Rig();
-      GetIt.I<SettingsService>().settings.autoSave.value = true;
       rig.begin();
       await rig.until(() => rig.requests.length == 1);
       final save = AttachmentsSvc.saveAllToDisk([rig.attachment]);
@@ -517,11 +630,109 @@ void main() {
       expect((await export)!.size, _fullBytes);
       expect(replacement.state.value, AttachmentDownloadState.complete);
     });
+
+    test('explicit export follows a chain of replacements and completes once', () async {
+      final rig = _Rig();
+      rig.begin(explicit: true);
+      final export = AttachmentsSvc.resolveExplicitFile(rig.attachment);
+      await rig.until(() => rig.requests.length == 1);
+      rig.service.startDownload(rig.attachment, forceFresh: true, isExplicitDownload: true);
+      await rig.until(() => rig.requests.length == 2);
+      final last = rig.service.startDownload(rig.attachment, forceFresh: true, isExplicitDownload: true);
+      await rig.until(() => rig.requests.length == 3);
+      rig.requests[0].response.completeError(Exception('superseded'));
+      rig.requests[1].response.completeError(Exception('superseded'));
+      await rig.requests[2].finish();
+      expect((await export)!.size, _fullBytes);
+      await rig.until(() => last.state.value == AttachmentDownloadState.complete);
+      expect(rig.requests, hasLength(3));
+      expect(rig.subscriberCalls, everyElement(1));
+      expect(rig.completions.single.size, _fullBytes);
+    });
+
+    test('failed explicit export throws and bulk save leaves the file out', () async {
+      final rig = _Rig();
+      final export = AttachmentsSvc.resolveExplicitFile(rig.attachment);
+      final failure = expectLater(
+        export,
+        throwsA(allOf(isA<Exception>(), isNot(isA<AttachmentDownloadCancelled>()))),
+      );
+      await rig.until(() => rig.requests.length == 1);
+      rig.requests.single.response.completeError(Exception('server down'));
+      await failure;
+
+      final save = AttachmentsSvc.saveAllToDisk([rig.attachment]);
+      await rig.until(() => rig.requests.length == 2);
+      rig.requests.last.response.completeError(Exception('server down'));
+      await save;
+      expect(rig.attachmentsService.savedFiles, isEmpty);
+    });
+
+    test('a 404 repairs the stale guid and retries once under the new guid', () async {
+      final rig = _Rig();
+      rig.attachment.message.target = Message(guid: 'message-guid');
+      Database.attachments.put(rig.attachment);
+      rig.onFetchOne = (_) async => _repairedGuidResponse();
+
+      final controller = rig.begin();
+      await rig.until(() => rig.requests.length == 1);
+      rig.requests.single.response.completeError(_notFound());
+      await rig.until(() => rig.requests.length == 2);
+      expect(rig.requests.last.guid, 'repaired-guid');
+      await rig.requests.last.finish();
+      await rig.until(() => controller.state.value == AttachmentDownloadState.complete);
+      expect(rig.requests, hasLength(2));
+      expect(rig.completions, hasLength(1));
+    });
+
+    test('canceling during stale guid repair sends no second request', () async {
+      final rig = _Rig();
+      rig.attachment.message.target = Message(guid: 'message-guid');
+      Database.attachments.put(rig.attachment);
+      final fetchGate = Completer<Response>();
+      var fetches = 0;
+      rig.onFetchOne = (_) {
+        fetches++;
+        return fetchGate.future;
+      };
+
+      final controller = rig.begin();
+      await rig.until(() => rig.requests.length == 1);
+      rig.requests.single.response.completeError(_notFound());
+      await rig.until(() => fetches == 1);
+      controller.cancel();
+      fetchGate.complete(_repairedGuidResponse());
+      await rig.until(() => rig.attachment.guid == 'repaired-guid');
+      await pumpEventQueue();
+      expect(rig.requests, hasLength(1));
+    });
   });
 }
 
 const _resizedBytes = 3;
 const _fullBytes = 10;
+
+DioException _notFound() => DioException(
+  requestOptions: RequestOptions(path: ''),
+  response: Response(requestOptions: RequestOptions(path: ''), statusCode: 404),
+);
+
+Response _repairedGuidResponse() => Response(
+  requestOptions: RequestOptions(path: ''),
+  statusCode: 200,
+  data: {
+    'data': {
+      'attachments': [
+        {
+          'guid': 'repaired-guid',
+          'originalGuid': 'attachment-guid',
+          'mimeType': 'image/jpeg',
+          'transferName': 'photo.jpg',
+        },
+      ],
+    },
+  },
+);
 
 class _Request {
   _Request(this.guid, this.maxSize, this.savePath, this.token);
@@ -548,29 +759,22 @@ class _Request {
 
 class _Rig {
   _Rig({Future<List<ConnectivityResult>> Function()? checkConnectivity}) {
-    service = AttachmentDownloadService(
-      checkConnectivity: checkConnectivity ?? () async => [ConnectivityResult.mobile],
-      lowQualityImagesOnCellular: () => lowQuality,
-      downloadRequest: (guid, {onReceiveProgress, maxSize, cancelToken, savePath}) {
-        final request = _Request(guid, maxSize, savePath!, cancelToken);
-        requests.add(request);
-        return request.response.future;
-      },
-      saveAttachment: (a) async {
-        saves.add(a.isDownloaded);
-        savedLowRes.add(a.metadata?['_lowRes'] == true);
-        if (saveToDatabase) Database.attachments.put(a);
-        fileExistedAtSave.add(File(a.path).existsSync());
-        if (a.isDownloaded) await saveGate?.future;
-      },
-    );
+    ConnectivityPlatform.instance = _FakeConnectivity(checkConnectivity ?? () async => [ConnectivityResult.mobile]);
+    GetIt.I.registerSingleton<HttpService>(_FakeHttpService(this));
+    GetIt.I.registerSingleton<GlobalIsolate>(_FakeGlobalIsolate(this));
+    service = AttachmentDownloadService();
     AttachmentDownloader = service;
     AttachmentsSvc = attachmentsService;
   }
 
   late final AttachmentDownloadService service;
   final attachmentsService = _FakeAttachmentsService();
-  final attachment = Attachment(guid: 'attachment-guid', mimeType: 'image/jpeg', transferName: 'photo.jpg');
+  final attachment = Attachment(
+    guid: 'attachment-guid',
+    mimeType: 'image/jpeg',
+    transferName: 'photo.jpg',
+    isOutgoing: false,
+  );
   final requests = <_Request>[];
   final saves = <bool>[];
   final savedLowRes = <bool>[];
@@ -580,8 +784,7 @@ class _Rig {
   final files = <PlatformFile>[];
   final states = <AttachmentDownloadState>[];
   Completer<void>? saveGate;
-  bool lowQuality = true;
-  bool saveToDatabase = false;
+  Future<Response> Function(String messageGuid)? onFetchOne;
 
   AttachmentDownloadController begin({bool explicit = false}) {
     final controller = service.startDownload(attachment, onComplete: _subscriber(), isExplicitDownload: explicit);
@@ -634,6 +837,75 @@ class _Rig {
   }
 }
 
+class _FakeConnectivity extends ConnectivityPlatform {
+  _FakeConnectivity(this._check);
+
+  final Future<List<ConnectivityResult>> Function() _check;
+
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() => _check();
+}
+
+class _FakeHttpService extends Fake implements HttpService {
+  _FakeHttpService(_Rig rig)
+    : attachment = _FakeAttachmentApi(rig),
+      message = _FakeMessageApi(rig);
+
+  @override
+  late AttachmentApi attachment;
+
+  @override
+  late MessageApi message;
+}
+
+class _FakeAttachmentApi extends Fake implements AttachmentApi {
+  _FakeAttachmentApi(this._rig);
+
+  final _Rig _rig;
+
+  @override
+  Future<Response> download(
+    String guid, {
+    void Function(int, int)? onReceiveProgress,
+    bool original = false,
+    int? maxSize,
+    CancelToken? cancelToken,
+    String? savePath,
+  }) {
+    final request = _Request(guid, maxSize, savePath!, cancelToken);
+    _rig.requests.add(request);
+    return request.response.future;
+  }
+}
+
+class _FakeMessageApi extends Fake implements MessageApi {
+  _FakeMessageApi(this._rig);
+
+  final _Rig _rig;
+
+  @override
+  Future<Response> fetchOne(String guid, {String withQuery = "", CancelToken? cancelToken}) => _rig.onFetchOne!(guid);
+}
+
+/// Stands in for the background isolate: records each attachment save, then writes it to the test database.
+class _FakeGlobalIsolate extends Fake implements GlobalIsolate {
+  _FakeGlobalIsolate(this._rig);
+
+  final _Rig _rig;
+
+  @override
+  Future<T> send<T>(IsolateRequestType type, {dynamic input, Duration? customTimeout}) async {
+    if (type != IsolateRequestType.saveAttachmentAsync) throw UnimplementedError('$type');
+    final saved = Attachment.fromMap(input['attachmentData'] as Map<String, dynamic>);
+    _rig.saves.add(saved.isDownloaded);
+    _rig.savedLowRes.add(saved.metadata?['_lowRes'] == true);
+    final id = await AttachmentActions.saveAttachmentAsync(input);
+    _rig.fileExistedAtSave.add(File(saved.path).existsSync());
+    if (saved.isDownloaded) await _rig.saveGate?.future;
+    return id as T;
+  }
+}
+
 class _FakeLogger extends Fake implements BaseLogger {
   @override
   void info(dynamic log, {String? tag, Object? error, StackTrace? trace}) {}
@@ -669,6 +941,7 @@ class _FakeAttachmentsService extends AttachmentsService {
   int loadCalls = 0;
   Completer<void>? loadGate;
   Completer<void>? replacementGate;
+  Object? replacementError;
   final savedFiles = <PlatformFile>[];
 
   @override
@@ -685,8 +958,11 @@ class _FakeAttachmentsService extends AttachmentsService {
 
   @override
   Future<bool> prepareAttachmentReplacement(Attachment attachment, {required bool deleteOriginal}) async {
-    if (deleteOriginal) await replacementGate?.future;
+    if (deleteOriginal) {
+      await replacementGate?.future;
+      final error = replacementError;
+      if (error != null) throw error;
+    }
     return false;
   }
 }
-

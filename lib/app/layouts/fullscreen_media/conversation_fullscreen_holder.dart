@@ -212,9 +212,11 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
     if (material) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
+
   Future<void> _loadOriginal(int index) async {
     final selected = attachments[index];
     if (selected.mimeStart != "image" || selected.guid == null || selected.guid!.startsWith("temp")) return;
+    if (!AttachmentsSvc.hasLocalFile(selected)) return;
     try {
       final content = AttachmentsSvc.getContent(selected, autoDownload: false, isExplicitDownload: true);
       if (content is PlatformFile) return;
@@ -224,8 +226,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
       }
     } on AttachmentDownloadCancelled {
       if (mounted && index == currentIndex) {
-        showSnackbar('Download canceled', 'Download of ${selected.transferName ?? 'attachment'} was canceled.',
-            type: SnackbarType.info);
+        showSnackbar('Download canceled', 'The attachment download was canceled.', type: SnackbarType.info);
       }
     } catch (ex, trace) {
       Logger.error('Failed to download ${selected.guid}', error: ex, trace: trace, tag: 'ConversationFullscreenHolder');
@@ -391,7 +392,6 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                   final attachment = attachments[index];
                   dynamic content = AttachmentsSvc.getContent(
                     attachment,
-                    isExplicitDownload: false,
                     path: attachment.guid == null ? attachment.transferName : null,
                   );
                   final key = attachment.guid ?? attachment.transferName ?? randomString(8);
