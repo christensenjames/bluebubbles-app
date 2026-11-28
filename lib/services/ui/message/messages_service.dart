@@ -611,6 +611,7 @@ class MessagesService extends GetxController {
     String messageGuid,
     Attachment attachment, {
     bool isExplicitDownload = false,
+    bool forceFresh = false,
     Function(PlatformFile)? onComplete,
     Function()? onError,
   }) {
@@ -619,6 +620,7 @@ class MessagesService extends GetxController {
     final ctrl = AttachmentDownloader.startDownload(
       attachment,
       isExplicitDownload: isExplicitDownload,
+      forceFresh: forceFresh,
       onComplete: (PlatformFile file) {
         _onAttachmentDownloadComplete(msgGuid, attGuid, file);
         onComplete?.call(file);
@@ -644,12 +646,9 @@ class MessagesService extends GetxController {
   /// Deletes the stale [AttachmentDownloadController] and restarts the
   /// download.  Called when the user taps a failed (error-state) attachment.
   void retryAttachmentDownload(String messageGuid, Attachment attachment) {
-    if (attachment.guid != null) {
-      AttachmentDownloader.clearControllerForGuid(attachment.guid!);
-    }
     // Clear stale active-download reference before restarting.
     messageStates[messageGuid]?.getAttachmentState(attachment.guid!)?.updateActiveDownloadInternal(null);
-    _startAttachmentDownload(messageGuid, attachment, isExplicitDownload: true);
+    _startAttachmentDownload(messageGuid, attachment, isExplicitDownload: true, forceFresh: true);
   }
 
   /// Deletes the local attachment files, resets the [AttachmentState] so the
@@ -670,8 +669,6 @@ class MessagesService extends GetxController {
     }
     final attGuid = attachment.guid!;
 
-    // Hard reset any stale queued/completed controller before state wiring.
-    AttachmentDownloader.clearControllerForGuid(attGuid);
 
     // 1. Reset the AttachmentState so the UI drops the resolved file
     //    immediately and shows the downloading widget instead.

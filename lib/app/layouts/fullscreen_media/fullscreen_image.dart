@@ -122,10 +122,14 @@ class _FullscreenImageState extends State<FullscreenImage>
       await original.evict();
       if (!mounted) return;
     }
+    if (_zoomed) widget.updatePhysics(ThemeSwitcher.getScrollPhysics());
     setState(() {
       _currentFile = updatedFile;
       bytes = null;
       compatiblePath = _readyCompatiblePath(updatedFile);
+      _zoomed = false;
+      _fullResolution = false;
+      _fullResolutionRequested = false;
       hasError = false;
     });
     unawaited(initBytes());
@@ -211,6 +215,9 @@ class _FullscreenImageState extends State<FullscreenImage>
   Future<PlatformFile?> _resolveForExport({bool forSave = false}) async {
     try {
       return await AttachmentsSvc.resolveExplicitFile(attachment, current: file, forSave: forSave);
+    } on AttachmentDownloadCancelled {
+      showSnackbar('Download canceled', 'The attachment download was canceled.', type: SnackbarType.info);
+      return null;
     } catch (ex, trace) {
       Logger.error('Failed to resolve full-resolution file for ${attachment.guid}',
           error: ex, trace: trace, tag: 'FullscreenImage');

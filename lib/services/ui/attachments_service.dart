@@ -385,7 +385,13 @@ class AttachmentsService extends GetxService {
   /// the download fails, or it stalls for [_stalledDownloadTimeout].
   Future<PlatformFile?> _resolveForSave(Attachment attachment) {
     final content = getContent(attachment, autoDownload: false, isExplicitDownload: true, suppressAutoSave: true);
-    if (content is PlatformFile) return Future.value(content);
+    if (content is PlatformFile) {
+      if (kIsWeb || attachment.guid == null || attachment.guid!.startsWith('temp')) return Future.value(content);
+      final original = File(attachment.path);
+      if (original.existsSync()) {
+        return Future.value(PlatformFile(name: attachment.transferName!, path: original.path, size: original.lengthSync()));
+      }
+    }
     if (attachment.guid == null || attachment.guid!.startsWith("temp")) return Future.value(null);
 
     final completer = Completer<PlatformFile?>();
@@ -399,8 +405,8 @@ class AttachmentsService extends GetxService {
       isExplicitDownload: true,
       suppressAutoSave: true,
       onComplete: (PlatformFile file) {
-        _copyDownloadedProperties(controller.attachment, attachment);
-        _publishDownload(controller.attachment, file);
+        _copyDownloadedProperties(controller.current.attachment, attachment);
+        _publishDownload(controller.current.attachment, file);
         finish(file);
       },
       onError: () => finish(null),
@@ -653,7 +659,7 @@ class AttachmentsService extends GetxService {
   /// Null when there is nothing to export. Throws when the transfer fails.
   Future<PlatformFile?> resolveExplicitFile(Attachment attachment, {PlatformFile? current, bool forSave = false}) async {
     final done = Completer<PlatformFile>();
-    final content = getContent(
+    dynamic content = getContent(
       attachment,
       autoDownload: true,
       isExplicitDownload: true,
@@ -661,16 +667,29 @@ class AttachmentsService extends GetxService {
       onComplete: done.complete,
     );
     if (content is! AttachmentDownloadController) {
-      if (content is PlatformFile && attachment.guid != null) return content;
-      return current ?? (content is PlatformFile ? content : null);
+      if (content is PlatformFile && !kIsWeb && attachment.guid != null && !attachment.guid!.startsWith('temp')) {
+        final original = File(attachment.path);
+        if (original.existsSync()) {
+          return PlatformFile(name: attachment.transferName!, path: original.path, size: original.lengthSync());
+        }
+        content = AttachmentDownloader.startDownload(
+          attachment,
+          isExplicitDownload: true,
+          suppressAutoSave: forSave,
+          onComplete: done.complete,
+        );
+      } else {
+        return current ?? (content is PlatformFile ? content : null);
+      }
     }
 
-    content.errorFuncs.add(
-      () => done.completeError(Exception('Failed to download ${attachment.transferName ?? attachment.guid}')),
-    );
+    final controller = content;
+    controller.errorFuncs.add(() => done.completeError(controller.cancelled
+        ? AttachmentDownloadCancelled()
+        : Exception('Failed to download ${attachment.transferName ?? attachment.guid}')));
     final file = await done.future;
-    _copyDownloadedProperties(content.attachment, attachment);
-    _publishDownload(content.attachment, file);
+    _copyDownloadedProperties(controller.current.attachment, attachment);
+    _publishDownload(controller.current.attachment, file);
     return file;
   }
 
@@ -687,7 +706,6 @@ class AttachmentsService extends GetxService {
         _videoThumbnailPath(attachment.path),
         for (final path in convertedPaths) _videoThumbnailPath(path),
         if (deleteOriginal) attachment.path,
-        if (deleteOriginal) "${attachment.path}.part",
         for (final path in convertedPaths)
           if (path != attachment.path) path,
       };
@@ -737,7 +755,14 @@ class AttachmentsService extends GetxService {
     if (attachment.guid == null || attachment.guid!.startsWith('temp')) {
       return;
     }
-    AttachmentDownloader.clearControllerForGuid(attachment.guid!);
+    final controller = AttachmentDownloader.startDownload(
+      attachment,
+      isExplicitDownload: true,
+      forceFresh: true,
+      deferred: true,
+      onComplete: onComplete,
+      onError: onError,
+    );
 
 
     // Clear in-memory payload so stale bytes are not treated as a completed file.
@@ -750,17 +775,14 @@ class AttachmentsService extends GetxService {
       Get.find<ConversationViewController>(tag: chatGuid).invalidateVideoPlayer(attachment.guid!);
     }
 
-    final updateAttachment = await prepareAttachmentReplacement(attachment, deleteOriginal: true);
-    if (updateAttachment) {
-      await attachment.saveAsync(null);
+    try {
+      final updateAttachment = await prepareAttachmentReplacement(attachment, deleteOriginal: true);
+      if (updateAttachment) await attachment.saveAsync(null);
+      controller.release();
+    } catch (_) {
+      AttachmentDownloader.clearControllerForGuid(attachment.guid!);
+      rethrow;
     }
-
-    AttachmentDownloader.startDownload(
-      attachment,
-      isExplicitDownload: true,
-      onComplete: onComplete,
-      onError: onError,
-    );
   }
 
   /// Returns the RAW (decode-native, unrotated) pixel size read straight from

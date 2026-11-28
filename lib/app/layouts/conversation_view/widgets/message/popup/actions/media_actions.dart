@@ -35,6 +35,8 @@ Future<void> downloadAttachment(MessagePopupActionContext ctx) async {
         isDocument: attachment.mimeStart != "image" && attachment.mimeStart != "video",
       );
     }
+  } on AttachmentDownloadCancelled {
+    ctx.showSnack("Download canceled", "The attachment download was canceled.", type: SnackbarType.info);
   } catch (ex, trace) {
     Logger.error("Error downloading attachment: ${ex.toString()}", error: ex, trace: trace);
     ctx.showSnack("Save Error", "Failed to save: $ex", type: SnackbarType.error);
@@ -48,8 +50,8 @@ Future<void> openAttachmentWeb(MessagePopupActionContext ctx) async {
 
 Future<void> openInImageViewer(MessagePopupActionContext ctx) async {
   try {
-    final content = AttachmentsSvc.getContent(ctx.part.attachments.first, isExplicitDownload: false);
-    if (content is! PlatformFile || isNullOrEmptyString(content.path)) {
+    final content = await AttachmentsSvc.resolveExplicitFile(ctx.part.attachments.first);
+    if (content == null || isNullOrEmptyString(content.path)) {
       ctx.showSnack("Open Error", "Failed to find image file path!", type: SnackbarType.error);
       return;
     }
@@ -70,6 +72,8 @@ Future<void> openInImageViewer(MessagePopupActionContext ctx) async {
       tag: "MessagePopup",
     );
     ctx.showSnack("Open Error", "Failed to open image: ${response.message}", type: SnackbarType.error);
+  } on AttachmentDownloadCancelled {
+    ctx.showSnack("Download canceled", "The attachment download was canceled.", type: SnackbarType.info);
   } catch (ex, trace) {
     Logger.error("Failed to open image in viewer!", error: ex, trace: trace);
     ctx.showSnack("Open Error", "Failed to open image!", type: SnackbarType.error);
@@ -282,11 +286,20 @@ void refreshPreview(MessagePopupActionContext ctx) {
   ctx.popDetails();
 }
 
-void sharePart(MessagePopupActionContext ctx) {
-  if (ctx.part.attachments.isNotEmpty && !ctx.part.hasInlineAttachments && !ctx.message.isLegacyUrlPreview) {
-    Share.files(ctx.part.attachments.map((a) => a.path).nonNulls.toList());
-  } else if (!isNullOrEmpty(ctx.part.text)) {
-    Share.text(ctx.part.hasInlineAttachments ? withoutInlineAttachments(ctx.part.text!) : ctx.part.text!);
+Future<void> sharePart(MessagePopupActionContext ctx) async {
+  try {
+    if (ctx.part.attachments.isNotEmpty && !ctx.part.hasInlineAttachments && !ctx.message.isLegacyUrlPreview) {
+      final files = await Future.wait(ctx.part.attachments.map(AttachmentsSvc.resolveExplicitFile));
+      final paths = files.map((file) => file?.path).nonNulls.toList();
+      if (paths.isNotEmpty) Share.files(paths);
+    } else if (!isNullOrEmpty(ctx.part.text)) {
+      Share.text(ctx.part.hasInlineAttachments ? withoutInlineAttachments(ctx.part.text!) : ctx.part.text!);
+    }
+    ctx.popDetails();
+  } on AttachmentDownloadCancelled {
+    ctx.showSnack("Share", "Download canceled", type: SnackbarType.info);
+  } catch (ex, trace) {
+    Logger.error("Failed to share attachment", error: ex, trace: trace, tag: 'MessagePopup');
+    ctx.showSnack("Share Error", "Failed to download attachment!", type: SnackbarType.error);
   }
-  ctx.popDetails();
 }

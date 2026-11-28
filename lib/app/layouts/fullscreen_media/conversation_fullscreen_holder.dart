@@ -222,9 +222,14 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
       if (file != null && mounted) {
         setState(() => _fileRevisions[index] = (_fileRevisions[index] ?? 0) + 1);
       }
+    } on AttachmentDownloadCancelled {
+      if (mounted && index == currentIndex) {
+        showSnackbar('Download canceled', 'Download of ${selected.transferName ?? 'attachment'} was canceled.',
+            type: SnackbarType.info);
+      }
     } catch (ex, trace) {
       Logger.error('Failed to download ${selected.guid}', error: ex, trace: trace, tag: 'ConversationFullscreenHolder');
-      if (mounted) {
+      if (mounted && index == currentIndex) {
         showSnackbar('Error', 'Failed to download ${selected.transferName ?? 'attachment'}!', type: SnackbarType.error);
       }
     }
