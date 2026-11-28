@@ -607,9 +607,8 @@ class AttachmentsService extends GetxService {
     if (!kIsWeb) {
       final convertedPaths = {attachment.convertedPath, attachment.legacyConvertedPath};
       final pathsToDelete = {
-        _videoThumbnailPath(attachment.path),
-        _unprobedVideoThumbnailPath(attachment.path),
-        for (final path in convertedPaths) ...[_videoThumbnailPath(path), _unprobedVideoThumbnailPath(path)],
+        for (final path in {attachment.path, ...convertedPaths})
+          ...[_videoThumbnailPath(path), _unprobedVideoThumbnailPath(path)],
         if (deleteOriginal) attachment.path,
         if (deleteOriginal) "${attachment.path}.part",
         for (final path in convertedPaths)
@@ -701,12 +700,15 @@ class AttachmentsService extends GetxService {
   /// invalidate when a video gets redownloaded/replaced.
   String? getCachedVideoThumbnailSync(String filePath) {
     final cachedPath = _videoThumbnailPath(filePath);
-    return File(cachedPath).existsSync() ? cachedPath : null;
+    if (File(cachedPath).existsSync()) return cachedPath;
+    final unprobedPath = _unprobedVideoThumbnailPath(filePath);
+    return File(unprobedPath).existsSync() ? unprobedPath : null;
   }
 
   // .v2: v1 HDR thumbnails were extracted unconverted.
   static String _videoThumbnailPath(String filePath) => "$filePath.v2.thumbnail";
   static String _unprobedVideoThumbnailPath(String filePath) => "$filePath.v2.unprobed";
+  static final _reprobedVideoPaths = <String>{};
 
   // ffmpeg-kit min has no zscale; iall=bt2020 overrides the arib-std-b67 tags that colorspace rejects.
   static const _hdrToSdrFilter = 'colorspace=all=bt709:iall=bt2020:space=smpte170m';
@@ -771,16 +773,21 @@ class AttachmentsService extends GetxService {
   /// Generates (or reuses) a video thumbnail and returns the path to it on disk -- never loads
   /// the decoded thumbnail into memory as bytes, so callers must render it via [Image.file].
   ///
-  /// A usable `$filePath.v2.thumbnail` is reused without probing. Otherwise a new thumbnail is
-  /// generated: cached there when the HDR probe succeeds, written to `$filePath.v2.unprobed` when
-  /// it fails, and to a temp file when [useCachedFile] is false.
+  /// A usable `$filePath.v2.thumbnail` is reused without probing. A path with only `$filePath.v2.unprobed`
+  /// is probed again once per app session, then served from the unprobed file. Otherwise a new thumbnail
+  /// is generated: cached there when the HDR probe succeeds, written to `$filePath.v2.unprobed` when it
+  /// fails, and to a temp file when [useCachedFile] is false.
   Future<String?> getVideoThumbnail(String filePath, {bool useCachedFile = true}) async {
     final cachedPath = _videoThumbnailPath(filePath);
+    final unprobedPath = _unprobedVideoThumbnailPath(filePath);
     if (useCachedFile) {
       final cachedExists = await File(cachedPath).exists();
       final cachedLowRes = cachedExists && await _isLowResThumbnailFile(cachedPath);
       if (cachedExists && !cachedLowRes) {
         return cachedPath;
+      }
+      if (!cachedExists && await File(unprobedPath).exists() && !_reprobedVideoPaths.add(filePath)) {
+        return unprobedPath;
       }
     }
 
@@ -788,7 +795,7 @@ class AttachmentsService extends GetxService {
     final destPath = !useCachedFile
         ? join(FilesystemSvc.sysTempPath, "thumbnail_${DateTime.now().microsecondsSinceEpoch}.jpg")
         : hdr == null
-            ? _unprobedVideoThumbnailPath(filePath)
+            ? unprobedPath
             : cachedPath;
 
     final filter = _thumbnailFilter(hdr: hdr ?? false);
@@ -840,6 +847,15 @@ class AttachmentsService extends GetxService {
       // FileImage caches decoded bytes by path only, not content -- evict so a thumbnail
       // regenerated at this same path (redownload, low-res cache-bust) isn't served stale.
       PaintingBinding.instance.imageCache.evict(FileImage(File(destPath)));
+      if (destPath == cachedPath) {
+        final staleUnprobed = File(unprobedPath);
+        try {
+          await staleUnprobed.delete();
+        } on PathNotFoundException {
+          // Nothing was left over from a failed probe.
+        }
+        PaintingBinding.instance.imageCache.evict(FileImage(staleUnprobed));
+      }
     }
     return destPath;
   }
