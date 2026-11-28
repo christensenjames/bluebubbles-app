@@ -59,6 +59,10 @@ class IncrementalSyncManager extends SyncManager {
   // changes arrive in the same sync the most-recent action wins.
   Map<String, ({DateTime? dateCreated, int groupActionType})> latestPhotoChangePerChat = {};
 
+  // Same lifetime as the photo map: the latest group-name change per chat across all sync pages, so a later page
+  // carrying an older rename cannot replace a newer one.
+  final Map<String, ({DateTime? dateCreated, String? groupTitle})> latestNameChangePerChat = {};
+
   // A flag telling the "complete" function to save the timestamp/row ID markers.
   bool saveMarker;
   /// False for the one-time v2 change backfill, which must not fetch creation history.
@@ -233,7 +237,7 @@ class IncrementalSyncManager extends SyncManager {
             completed: guidOffset != null ? guidOffset + guids!.length : offset, total: guidTotal ?? total);
         break;
       }
-      await syncMessages(messages, previouslySynced + total);
+      await syncMessages(messages, previouslySynced + total, advanceRowIdMarker: dateField == null && guids == null);
       // Advance by the raw response size, even when every message was a duplicate.
       offset += messages.length;
       final fraction = total == 0 ? 1.0 : (offset / total).clamp(0.0, 1.0);
@@ -359,18 +363,13 @@ class IncrementalSyncManager extends SyncManager {
     }
   }
 
-  Future<void> syncMessages(List<dynamic> messages, int total) async {
+  Future<void> syncMessages(List<dynamic> messages, int total, {bool advanceRowIdMarker = true}) async {
     // If we don't get any messages return false (no more messages)
     if (messages.isEmpty) return;
 
     // Enumerate the chats into cache
     Map<String, Chat> chatCache = {};
     Map<String, List<Map<String, dynamic>>> messagesToSync = {};
-
-    // Tracks the latest group-name-change per chat, keyed by chat GUID.
-    // We keep only the latest (highest dateCreated) so that if multiple name
-    // changes arrive in the same batch the most-recent one wins.
-    final Map<String, ({DateTime? dateCreated, String? groupTitle})> latestNameChangePerChat = {};
 
     for (var msgData in messages) {
       // A historical changes-only replay must not import previously unsynced history.
@@ -394,8 +393,11 @@ class IncrementalSyncManager extends SyncManager {
         if (msg.error > 0) msg.errorMessage = serverErrorMessage(msg.error);
         messagesToSync[chat['guid']]!.add(msgData as Map<String, dynamic>);
 
-        // Save the last synced ROWID
-        if (msg.originalROWID != null && (lastSyncedRowId == null || msg.originalROWID! > lastSyncedRowId!)) {
+        // Only the new-message pass moves the ROWID marker: change passes can return rows created after that pass
+        // counted its total (phone clock ahead of the Mac's), which would skip lower unfetched ROWIDs for good.
+        if (advanceRowIdMarker &&
+            msg.originalROWID != null &&
+            (lastSyncedRowId == null || msg.originalROWID! > lastSyncedRowId!)) {
           lastSyncedRowId = msg.originalROWID;
         }
 
@@ -405,8 +407,9 @@ class IncrementalSyncManager extends SyncManager {
           lastSyncedTimestamp = msg.dateCreated!.millisecondsSinceEpoch;
         }
 
-        // Track the latest group-name-change message per chat.
-        if (msg.isNameChange) {
+        // Track the latest group-name-change message per chat. The backfill replays local GUIDs out of date order,
+        // so its rows must not override the chat's current name or photo.
+        if (changeMessageGuids == null && msg.isNameChange) {
           final chatGuid = chat['guid'] as String;
           final existing = latestNameChangePerChat[chatGuid];
           final msgDate = msg.dateCreated;
@@ -417,7 +420,7 @@ class IncrementalSyncManager extends SyncManager {
         }
 
         // Track the latest group-photo-change message per chat.
-        if (msg.isGroupPhotoEvent) {
+        if (changeMessageGuids == null && msg.isGroupPhotoEvent) {
           final chatGuid = chat['guid'] as String;
           final existing = latestPhotoChangePerChat[chatGuid];
           final msgDate = msg.dateCreated;

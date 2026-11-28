@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-27 — Incremental sync no longer skips messages or restores old group names
+
+- **Sync:** only the new-message pass moves the saved ROWID marker. The read/delivery, edit and unsend passes could
+  return a message created after the new-message pass counted its total (when the phone's clock is ahead of the
+  Mac's), and its ROWID became the marker, so unread messages with lower ROWIDs were never fetched.
+- **Sync:** the one-time v2 history backfill no longer applies group names or photos. It replays local messages in
+  database order, so an older rename processed last could replace the current group name. The latest rename within
+  a regular sync is now also kept across pages, not per page.
+- No test reaches either rule: both sit inside `IncrementalSyncManager.syncMessages`, which needs the server API
+  service and settings registered in GetIt, and the test helpers register only the logger.
+
 ## 2026-11-25 — Back shows the chat list again on phones
 
 - **Navigation (phone layout):** upstream v2.1.6 moved chats and Settings pages into the split
