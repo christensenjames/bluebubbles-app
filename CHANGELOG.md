@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-27 — Chat statistics tiles fit larger text
+
+- Chat statistics tiles now have room for their labels and captions at larger text sizes.
+
 ## 2026-11-25 — Back shows the chat list again on phones
 
 - **Navigation (phone layout):** upstream v2.1.6 moved chats and Settings pages into the split
