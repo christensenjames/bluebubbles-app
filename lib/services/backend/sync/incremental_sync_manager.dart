@@ -544,11 +544,13 @@ class IncrementalSyncManager extends SyncManager {
     }
 
     // Emit a per-page event so the main thread can update the UI incrementally
-    // without waiting for all pages to finish.
-    if (isIsolate && pageMessageIdsByChat.isNotEmpty) {
+    // without waiting for all pages to finish. A page with nothing to show still emits: SyncService's stall timer
+    // counts each page as progress.
+    if (isIsolate) {
+      final hasLive = pageMessageIdsByChat.isNotEmpty;
       IsolateEventEmitter.emit(IsolateEvent.incrementalSyncPageComplete, {
         'messageIdsByChat': pageMessageIdsByChat,
-        'latestMessageIdPerChat': pageLatestMessageIdPerChat,
+        'latestMessageIdPerChat': hasLive ? pageLatestMessageIdPerChat : <String, int>{},
       });
     }
   }

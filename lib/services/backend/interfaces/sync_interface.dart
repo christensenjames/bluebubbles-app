@@ -42,17 +42,11 @@ class SyncInterface {
       messageIds = await SyncActions.performIncrementalSync({});
     } else {
       if (useGlobalIsolate) {
-        messageIds = await GetIt.I<GlobalIsolate>().send<List<int>>(
-          IsolateRequestType.performIncrementalSync,
-          input: {},
-          customTimeout: Duration.zero,
-        );
+        messageIds =
+            await GetIt.I<GlobalIsolate>().send<List<int>>(IsolateRequestType.performIncrementalSync, input: {});
       } else {
-        messageIds = await GetIt.I<IncrementalSyncIsolate>().send<List<int>>(
-          IsolateRequestType.performIncrementalSync,
-          input: {},
-          customTimeout: Duration.zero,
-        );
+        messageIds = await GetIt.I<IncrementalSyncIsolate>()
+            .send<List<int>>(IsolateRequestType.performIncrementalSync, input: {});
       }
     }
 
