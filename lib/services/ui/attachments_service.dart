@@ -725,7 +725,7 @@ class AttachmentsService extends GetxService {
       'scale=iw*sar:ih,setsar=1,scale=512:512:force_original_aspect_ratio=decrease';
 
   // PQ excluded: colorspace has no PQ curve.
-  Future<bool> _needsHdrToSdr(String filePath) async {
+  Future<bool?> _needsHdrToSdr(String filePath) async {
     try {
       final args = [
         '-v',
@@ -744,6 +744,7 @@ class AttachmentsService extends GetxService {
         if (result.exitCode != 0) {
           Logger.warn('ffprobe failed for $filePath (rc=${result.exitCode}) stderr=${result.stderr}',
               tag: 'VideoThumbnail');
+          return null;
         }
         output = result.stdout as String;
       } else {
@@ -752,13 +753,14 @@ class AttachmentsService extends GetxService {
         if (!ReturnCode.isSuccess(returnCode)) {
           final logs = await session.getAllLogsAsString();
           Logger.warn('ffprobe failed for $filePath (rc=$returnCode) logs=$logs', tag: 'VideoThumbnail');
+          return null;
         }
         output = await session.getOutput() ?? '';
       }
       return output.contains('color_primaries=bt2020') && !output.contains('color_transfer=smpte2084');
     } catch (e, s) {
       Logger.warn('HDR probe failed for $filePath', error: e, trace: s, tag: 'VideoThumbnail');
-      return false;
+      return null;
     }
   }
 
@@ -767,11 +769,9 @@ class AttachmentsService extends GetxService {
   /// Generates (or reuses) a video thumbnail and returns the path to it on disk -- never loads
   /// the decoded thumbnail into memory as bytes, so callers must render it via [Image.file].
   ///
-  /// When [useCachedFile] is true (the common case), the thumbnail is written next to the source
-  /// video at `$filePath.v2.thumbnail` and reused across calls. When false (e.g. a picker preview for
-  /// a not-yet-sent attachment), a one-off thumbnail is written to the system temp directory
-  /// instead, since the source file may live in a location that isn't safe/writable to cache
-  /// alongside (e.g. the photo library).
+  /// When [useCachedFile] is true and the HDR probe succeeds, the thumbnail is written next to
+  /// the source video at `$filePath.v2.thumbnail` and reused across calls. Otherwise, a one-off
+  /// thumbnail is written to the system temp directory.
   Future<String?> getVideoThumbnail(String filePath, {bool useCachedFile = true}) async {
     final cachedPath = _videoThumbnailPath(filePath);
     if (useCachedFile) {
@@ -782,12 +782,14 @@ class AttachmentsService extends GetxService {
       }
     }
 
-    final destPath = useCachedFile
+    final hdr = await _needsHdrToSdr(filePath);
+    final cacheThumbnail = useCachedFile && hdr != null;
+    final destPath = cacheThumbnail
         ? cachedPath
         : join(FilesystemSvc.sysTempPath,
             "${basenameWithoutExtension(filePath)}_${DateTime.now().microsecondsSinceEpoch}.thumbnail.jpg");
 
-    final filter = _thumbnailFilter(hdr: await _needsHdrToSdr(filePath));
+    final filter = _thumbnailFilter(hdr: hdr ?? false);
 
     bool success;
 
@@ -832,7 +834,7 @@ class AttachmentsService extends GetxService {
     }
 
     if (!success) return null;
-    if (useCachedFile) {
+    if (cacheThumbnail) {
       // FileImage caches decoded bytes by path only, not content -- evict so a thumbnail
       // regenerated at this same path (redownload, low-res cache-bust) isn't served stale.
       PaintingBinding.instance.imageCache.evict(FileImage(File(destPath)));

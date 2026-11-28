@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-27 - Video thumbnails
+
+- **Video thumbnails:** failed HDR probes now produce a temporary thumbnail instead of caching an unconverted one, so a later attempt can retry.
+
 ## 2026-11-25 — Back shows the chat list again on phones
 
 - **Navigation (phone layout):** upstream v2.1.6 moved chats and Settings pages into the split
