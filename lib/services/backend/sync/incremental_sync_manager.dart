@@ -59,8 +59,7 @@ class IncrementalSyncManager extends SyncManager {
   // changes arrive in the same sync the most-recent action wins.
   Map<String, ({DateTime? dateCreated, int groupActionType})> latestPhotoChangePerChat = {};
 
-  // Same lifetime as the photo map: the latest group-name change per chat across all sync pages, so a later page
-  // carrying an older rename cannot replace a newer one.
+  // Kept across pages so a later page's older rename cannot replace a newer one.
   final Map<String, ({DateTime? dateCreated, String? groupTitle})> latestNameChangePerChat = {};
 
   // A flag telling the "complete" function to save the timestamp/row ID markers.
@@ -166,9 +165,6 @@ class IncrementalSyncManager extends SyncManager {
   }
 
   Future<void> startV2() async {
-    // A later receipt/edit pass may return ROWIDs older than the creation marker.
-    // Never let those move the creation marker backwards.
-    lastSyncedRowId = (startRowId ?? 0) > 0 ? startRowId : null;
     _v2EndTimestamp = endTimestamp != null && endTimestamp! < syncStartedAt ? endTimestamp : syncStartedAt;
     final after = startTimestamp ?? SettingsSvc.settings.lastIncrementalSync.value;
 
@@ -237,7 +233,7 @@ class IncrementalSyncManager extends SyncManager {
             completed: guidOffset != null ? guidOffset + guids!.length : offset, total: guidTotal ?? total);
         break;
       }
-      await syncMessages(messages, previouslySynced + total, advanceRowIdMarker: dateField == null && guids == null);
+      await syncMessages(messages, previouslySynced + total, isNewMessagePass: dateField == null && guids == null);
       // Advance by the raw response size, even when every message was a duplicate.
       offset += messages.length;
       final fraction = total == 0 ? 1.0 : (offset / total).clamp(0.0, 1.0);
@@ -363,7 +359,7 @@ class IncrementalSyncManager extends SyncManager {
     }
   }
 
-  Future<void> syncMessages(List<dynamic> messages, int total, {bool advanceRowIdMarker = true}) async {
+  Future<void> syncMessages(List<dynamic> messages, int total, {bool isNewMessagePass = true}) async {
     // If we don't get any messages return false (no more messages)
     if (messages.isEmpty) return;
 
@@ -395,7 +391,7 @@ class IncrementalSyncManager extends SyncManager {
 
         // Only the new-message pass moves the ROWID marker: change passes can return rows created after that pass
         // counted its total (phone clock ahead of the Mac's), which would skip lower unfetched ROWIDs for good.
-        if (advanceRowIdMarker &&
+        if (isNewMessagePass &&
             msg.originalROWID != null &&
             (lastSyncedRowId == null || msg.originalROWID! > lastSyncedRowId!)) {
           lastSyncedRowId = msg.originalROWID;
@@ -407,9 +403,9 @@ class IncrementalSyncManager extends SyncManager {
           lastSyncedTimestamp = msg.dateCreated!.millisecondsSinceEpoch;
         }
 
-        // Track the latest group-name-change message per chat. The backfill replays local GUIDs out of date order,
-        // so its rows must not override the chat's current name or photo.
-        if (changeMessageGuids == null && msg.isNameChange) {
+        // Only the new-message pass sets names and photos: change passes and the local-GUID backfill can return old
+        // rename/photo rows that would overwrite the server's current name or force icon refetches.
+        if (isNewMessagePass && msg.isNameChange) {
           final chatGuid = chat['guid'] as String;
           final existing = latestNameChangePerChat[chatGuid];
           final msgDate = msg.dateCreated;
@@ -420,7 +416,7 @@ class IncrementalSyncManager extends SyncManager {
         }
 
         // Track the latest group-photo-change message per chat.
-        if (changeMessageGuids == null && msg.isGroupPhotoEvent) {
+        if (isNewMessagePass && msg.isGroupPhotoEvent) {
           final chatGuid = chat['guid'] as String;
           final existing = latestPhotoChangePerChat[chatGuid];
           final msgDate = msg.dateCreated;
