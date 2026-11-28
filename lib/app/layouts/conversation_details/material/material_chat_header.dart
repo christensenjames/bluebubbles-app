@@ -181,11 +181,12 @@ class ExpressiveChatHeader extends StatelessWidget {
         }),
       );
     }
+    final memberCount = chat.people.length;
 
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Text(
-        "${chat.people.length} other member${chat.people.length == 1 ? "" : "s"} · ${chat.service.label}",
+        "$memberCount other member${memberCount == 1 ? "" : "s"} · ${chat.service.label}",
         textAlign: TextAlign.center,
         style: context.theme.textTheme.bodyMedium!.copyWith(
           color: context.theme.colorScheme.onSurfaceVariant,

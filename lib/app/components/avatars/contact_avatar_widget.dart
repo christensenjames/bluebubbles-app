@@ -267,7 +267,7 @@ class _ContactAvatarWidgetState extends State<ContactAvatarWidget> with ThemeHel
                   backgroundColor: Colors.transparent,
                 );
               } else if (!hideContactInfo && !genAvatars && contactV2Avatar != null) {
-                final initials = cachedInitials?.substring(0, iOS ? null : 1);
+                final initials = iOS ? cachedInitials : cachedInitials?.characters.take(1).toString();
                 // Use ContactV2 avatar (from file path)
                 return SizedBox.expand(
                   child: Image(
@@ -291,7 +291,7 @@ class _ContactAvatarWidgetState extends State<ContactAvatarWidget> with ThemeHel
                 );
               } else if (isNullOrEmpty(contactV2Avatar) || hideContactInfo || genAvatars) {
                 // Use reactive initials from HandleState
-                String? initials = cachedInitials?.substring(0, iOS ? null : 1);
+                String? initials = iOS ? cachedInitials : cachedInitials?.characters.take(1).toString();
                 if (!isNullOrEmpty(initials) && !hideContactInfo && !genAvatars) {
                   return _buildInitialsOrIcon(size, iOS, initials);
                 } else if (genAvatars && widget.handle?.fakeAvatar != null) {

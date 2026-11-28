@@ -28,6 +28,7 @@ class _ChatInfoState extends State<ChatInfo> with ThemeHelpers {
   @override
   Widget build(BuildContext context) {
     final chatState = ChatsSvc.getChatState(chat.guid);
+    final memberCount = chat.isGroup ? chat.people.length : 0;
 
     bool canCall = !kIsWeb &&
         !kIsDesktop &&
@@ -186,7 +187,7 @@ class _ChatInfoState extends State<ChatInfo> with ThemeHelpers {
           Padding(
             padding: const EdgeInsets.only(left: 20.0, top: 20.0, bottom: 5.0),
             child: Text(
-                "${chat.people.length} ${iOS ? "OTHER MEMBER${chat.people.length == 1 ? "" : "S"}" : "OTHER PEOPLE"}",
+                "$memberCount ${iOS ? (memberCount == 1 ? "OTHER MEMBER" : "OTHER MEMBERS") : "OTHER PEOPLE"}",
                 style: context.theme.textTheme.bodyMedium!.copyWith(color: context.theme.colorScheme.outline)),
           ),
       ]),
@@ -210,6 +211,7 @@ class InfoButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final handle = chat.handles.firstOrNull;
     if (handle == null) return const SizedBox.shrink();
+    final hasNativeContact = handle.contactsV2.firstOrNull?.isNative == true;
     return Expanded(
       child: Material(
         borderRadius: BorderRadius.circular(15),
@@ -238,9 +240,7 @@ class InfoButton extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  chat.handles.isNotEmpty &&
-                          chat.handles.first.contactsV2.isNotEmpty &&
-                          chat.handles.first.contactsV2.first.isNative
+                  hasNativeContact
                       ? (iOS ? CupertinoIcons.info : Icons.info)
                       : (iOS ? CupertinoIcons.plus_circle : Icons.add_circle_outline),
                   color: context.theme.colorScheme.onSurface,
@@ -248,9 +248,7 @@ class InfoButton extends StatelessWidget {
                 ),
                 const SizedBox(height: 7.5),
                 Text(
-                    chat.handles.isNotEmpty &&
-                            chat.handles.first.contactsV2.isNotEmpty &&
-                            chat.handles.first.contactsV2.first.isNative
+                    hasNativeContact
                         ? "Info"
                         : "Add Contact",
                     style: context.theme.textTheme.bodySmall!.copyWith(color: context.theme.colorScheme.onSurface)),
