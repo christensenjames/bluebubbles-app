@@ -6,6 +6,7 @@ import 'package:bluebubbles/generated/objectbox.g.dart';
 import 'package:bluebubbles/models/models.dart';
 import 'package:bluebubbles/services/isolates/global_isolate.dart';
 import 'package:bluebubbles/services/isolates/isolate_event.dart';
+import 'package:flutter/foundation.dart';
 import 'package:mime_type/mime_type.dart';
 import 'package:path/path.dart' as p;
 
@@ -212,6 +213,15 @@ class StorageActions {
     return false;
   }
 
+  /// The generated file is `<source file name>.v2.unprobed` beside its source,
+  /// so a received attachment that merely ends in `.unprobed` stays an original.
+  static bool _isUnprobedCompanion(String name, List<File> siblings) {
+    const suffix = '.v2.unprobed';
+    if (!name.endsWith(suffix)) return false;
+    final base = name.substring(0, name.length - suffix.length);
+    return siblings.any((f) => p.basename(f.path) == base);
+  }
+
   /// Every regenerable file: thumbnails, partial downloads, format
   /// conversions, and the downsampled inline previews (`<name>.preview.qNN.jpg`,
   /// plus any `.tmp.jpg` left behind by a generation killed mid-write — the
@@ -221,12 +231,13 @@ class StorageActions {
   /// in `.jpg` but has no sibling matching its stripped base, so
   /// [_isConvertedImage] does not catch it and previews would otherwise count
   /// as originals and survive "delete thumbnails & conversions".
-  static bool _isDerived(String name, List<File> siblings) {
+  @visibleForTesting
+  static bool isDerived(String name, List<File> siblings) {
     return name.endsWith('.thumbnail') ||
-        name.endsWith('.unprobed') ||
         name.endsWith('.part') ||
         name.endsWith('.tmp') ||
         name.contains('.preview.') ||
+        _isUnprobedCompanion(name, siblings) ||
         _isConvertedImage(name, siblings);
   }
 
@@ -238,7 +249,7 @@ class StorageActions {
   /// anything, so it qualifies as an "original" here too — see
   /// `_classifyOriginals` for how its bytes get attributed.
   static List<File> _findOriginals(List<File> files) {
-    return files.where((f) => !_isDerived(p.basename(f.path), files)).toList();
+    return files.where((f) => !isDerived(p.basename(f.path), files)).toList();
   }
 
   /// Maps each "original" file to the segment its bytes count toward.
@@ -360,7 +371,7 @@ class StorageActions {
         final files = folder.listSync().whereType<File>().toList();
         for (final f in files) {
           final name = p.basename(f.path);
-          if (_isDerived(name, files)) {
+          if (isDerived(name, files)) {
             bytesFreed += f.lengthSync();
             filesDeleted++;
             await f.delete();
