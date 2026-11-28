@@ -375,6 +375,9 @@ class IncrementalSyncManager extends SyncManager {
     for (var msgData in messages) {
       // A historical changes-only replay must not import previously unsynced history.
       if (!includeNewMessages && Message.findOne(guid: msgData['guid'] as String?) == null) continue;
+      if (!isNewMessagePass && msgData['itemType'] == 3 && (msgData['groupActionType'] as int? ?? 0) > 0) {
+        continue;
+      }
       for (var chat in msgData['chats']) {
         if (_syncingV2 && !_messageDeduplicator.shouldSync(chat['guid'] as String, msgData as Map<String, dynamic>)) {
           continue;
@@ -470,17 +473,10 @@ class IncrementalSyncManager extends SyncManager {
         final rename = latestNameChangePerChat[chat.guid];
         if (rename != null) chat.displayName = rename.groupTitle;
       }
-    } else {
-      for (final chat in chatCache.values) {
-        final existing = Chat.findOne(guid: chat.guid);
-        if (existing == null) continue;
-        chat.displayName = existing.displayName;
-        chat.knownGroupPhotoGuid = existing.knownGroupPhotoGuid;
-      }
     }
 
-    // Sync the chats
-    List<Chat> theChats = await Chat.bulkSyncChats(chatCache.values.toList());
+    // Change pages must not apply stale chat metadata through the chat bulk sync.
+    List<Chat> theChats = isNewMessagePass ? await Chat.bulkSyncChats(chatCache.values.toList()) : [];
 
     // Merge synced chats back into cache
     for (var chat in theChats) {
@@ -511,9 +507,28 @@ class IncrementalSyncManager extends SyncManager {
       if (messagesToWrite.kept.isEmpty) continue;
 
       final syncResult = await SyncInterface.bulkSyncData(
-        chatData: theChat.toMap(),
-        messagesData: messagesToWrite.kept,
+        chatData: isNewMessagePass ? theChat.toMap() : (theChat.toMap()..['displayName'] = null),
+        messagesData: isNewMessagePass
+            ? messagesToWrite.kept
+            : [
+                for (final message in messagesToWrite.kept)
+                  {
+                    ...message,
+                    'chats': [
+                      for (final chat in message['chats'] as List)
+                        {...Map<String, dynamic>.from(chat as Map), 'displayName': null},
+                    ],
+                  },
+              ],
       );
+      if (!isNewMessagePass) {
+        for (final chat in syncResult.chats) {
+          if (chatCache.containsKey(chat.guid)) {
+            chatCache[chat.guid] = chat;
+            syncedChats[chat.guid] = chat;
+          }
+        }
+      }
       messagesSynced += syncResult.messages.length;
       setProgress(messagesSynced, total);
       _emitProgress();
