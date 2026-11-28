@@ -454,6 +454,7 @@ class IncrementalSyncManager extends SyncManager {
         } catch (ex) {
           Logger.warn("Failed to fetch participants for chat $chatGuid", error: ex, tag: tag);
         }
+        _emitProgress();
       }
     }
 
@@ -505,6 +506,7 @@ class IncrementalSyncManager extends SyncManager {
       );
       messagesSynced += syncResult.messages.length;
       setProgress(messagesSynced, total);
+      _emitProgress();
 
       // Soft-deleted messages stay deleted: a resync must not show them or pick one as the chat's latest.
       final liveMessages = syncResult.messages.where((m) => m.dateDeleted == null);
@@ -543,9 +545,7 @@ class IncrementalSyncManager extends SyncManager {
       }
     }
 
-    // Emit a per-page event so the main thread can update the UI incrementally
-    // without waiting for all pages to finish. A page with nothing to show still emits: SyncService's stall timer
-    // counts each page as progress.
+    // A page with nothing to show still emits: SyncService's stall timer counts each page as progress.
     if (isIsolate) {
       final hasLive = pageMessageIdsByChat.isNotEmpty;
       IsolateEventEmitter.emit(IsolateEvent.incrementalSyncPageComplete, {
@@ -553,6 +553,15 @@ class IncrementalSyncManager extends SyncManager {
         'latestMessageIdPerChat': hasLive ? pageLatestMessageIdPerChat : <String, int>{},
       });
     }
+  }
+
+  /// An empty page event: SyncService re-arms its stall timer on every one, so slow work inside a page still counts.
+  void _emitProgress() {
+    if (!isIsolate) return;
+    IsolateEventEmitter.emit(IsolateEvent.incrementalSyncPageComplete, {
+      'messageIdsByChat': <String, List<int>>{},
+      'latestMessageIdPerChat': <String, int>{},
+    });
   }
 
   List<Map<String, dynamic>> buildRowIdWhereArgs(int startRowId, int? endRowId) {
@@ -604,6 +613,7 @@ class IncrementalSyncManager extends SyncManager {
     // when no ChatState exists, which leaves brand-new chats invisible in the
     // list (and their latestMessage unset) until the app restarts.
     for (var chat in syncedChats.values) {
+      _emitProgress();
       if (ChatsSvc.getChatState(chat.guid) == null) {
         await ChatsSvc.addChat(chat, immediate: true);
       } else {
@@ -615,6 +625,7 @@ class IncrementalSyncManager extends SyncManager {
     // Each entry holds the most-recent photo-event action for that chat; we
     // re-fetch the icon from the server for changes, or clear it for removals.
     for (final entry in latestPhotoChangePerChat.entries) {
+      _emitProgress();
       final chat = syncedChats[entry.key];
       if (chat == null) continue;
       if (entry.value.groupActionType == 2) {

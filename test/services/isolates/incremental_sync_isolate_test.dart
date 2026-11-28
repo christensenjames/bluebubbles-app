@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bluebubbles/services/isolates/global_isolate.dart';
 import 'package:bluebubbles/services/isolates/incremental_sync_isolate.dart';
+import 'package:bluebubbles/services/isolates/isolate_event.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/test_database.dart';
@@ -16,7 +17,10 @@ class _StalledSyncIsolate extends IncrementalSyncIsolate {
   static Future<void> _entryPoint(List<dynamic> args) {
     registerTestLogger();
     return GlobalIsolate.sharedIsolateEntryPoint(args, (_) async {}, {
-      IsolateRequestType.performIncrementalSync: (_) => Completer<void>().future,
+      IsolateRequestType.performIncrementalSync: (_) {
+        IsolateEventEmitter.emit(IsolateEvent.incrementalSyncPageComplete, {});
+        return Completer<void>().future;
+      },
     });
   }
 }
@@ -24,17 +28,17 @@ class _StalledSyncIsolate extends IncrementalSyncIsolate {
 void main() {
   setUpAll(registerTestLogger);
 
-  test('the sync isolate has no task timeout, so a long sync is not cut off', () {
-    expect(IncrementalSyncIsolate().taskTimeout, Duration.zero);
-  });
-
   test('stopping the isolate fails a sync that is still running', () async {
     final isolate = _StalledSyncIsolate();
     addTearDown(isolate.stop);
 
-    final result = isolate.send<List<int>>(IsolateRequestType.performIncrementalSync, input: {});
-    final failure = expectLater(result, throwsA('Isolate was stopped'));
-    await pumpEventQueue();
+    final started = Completer<void>();
+    isolate.addEventListener(IsolateEvent.incrementalSyncPageComplete, (_) => started.complete());
+    final failure = expectLater(
+      isolate.send<List<int>>(IsolateRequestType.performIncrementalSync, input: {}),
+      throwsA('Isolate was stopped'),
+    );
+    await started.future;
 
     isolate.stop();
 

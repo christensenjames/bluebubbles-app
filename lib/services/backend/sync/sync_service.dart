@@ -113,9 +113,10 @@ class SyncService {
     final GlobalIsolate syncIsolate =
         useGlobalIsolate ? GetIt.I<GlobalIsolate>() : GetIt.I<IncrementalSyncIsolate>();
 
-    // The sync request has no overall time limit, so a hung sync is cut off here: stop() kills the isolate,
-    // which fails the pending request and sends the sync down the normal failure path below. Only the dedicated
-    // sync isolate is stopped: killing the global isolate would also fail unrelated pending requests.
+    // A sync with no overall time limit is cut off here once it sends no progress event for the stall limit.
+    // stop() kills the dedicated sync isolate and fails its pending request, so the sync takes the failure path
+    // below. The global isolate is never stopped (stop() fails every request pending on it), so a sync on it has
+    // no time limit.
     Timer? stallTimer;
     void armStallTimer() {
       if (useGlobalIsolate) return;
@@ -187,7 +188,12 @@ class SyncService {
     try {
       Logger.info('Starting incremental chat sync...', tag: 'Incremental Chat Sync');
       final chatStopwatch = Stopwatch()..start();
-      final syncedMessages = await SyncInterface.performIncrementalSync(useGlobalIsolate: useGlobalIsolate);
+      final List<Message> syncedMessages;
+      try {
+        syncedMessages = await SyncInterface.performIncrementalSync(useGlobalIsolate: useGlobalIsolate);
+      } finally {
+        stallTimer?.cancel();
+      }
       if (syncedMessages.isNotEmpty) {
         // latestMessageIdPerChat is keyed by chat GUID, so syncedMessages already contains
         // at most one message per chat. Deduplicate defensively by keeping the latest
@@ -242,7 +248,6 @@ class SyncService {
       Logger.error('Incremental chat sync failed!', error: e, trace: stack, tag: 'Incremental Chat Sync');
       chatSyncFailed = true;
     } finally {
-      stallTimer?.cancel();
       syncIsolate.removeEventListener(IsolateEvent.incrementalSyncPageComplete, onPageComplete);
     }
 
