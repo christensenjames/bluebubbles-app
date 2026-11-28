@@ -30,6 +30,7 @@ class SyncService {
 
   static const Duration _incrementalSyncCooldown = Duration(seconds: 30);
   static const int _dispatchChunkSize = 50;
+  static const Duration _incrementalSyncStallLimit = Duration(minutes: 5);
   DateTime? _lastIncrementalSyncTimestamp;
 
   // Desktop pulls every server contact with avatars, so incremental syncs refresh them at most daily.
@@ -98,7 +99,33 @@ class SyncService {
 
     _lastIncrementalSyncTimestamp = now;
     isIncrementalSyncing.value = true;
+    try {
+      await _runIncrementalSync(now, useGlobalIsolate);
+    } finally {
+      isIncrementalSyncing.value = false;
+    }
+  }
+
+  Future<void> _runIncrementalSync(DateTime now, bool useGlobalIsolate) async {
     bool chatSyncFailed = false;
+
+    // Events arrive on the instance that runs the sync, so listen there.
+    final GlobalIsolate syncIsolate =
+        useGlobalIsolate ? GetIt.I<GlobalIsolate>() : GetIt.I<IncrementalSyncIsolate>();
+
+    Timer? stallTimer;
+    void armStallTimer() {
+      // Never stop the global isolate: stop() fails every request pending on it.
+      if (useGlobalIsolate) return;
+      stallTimer?.cancel();
+      stallTimer = Timer(_incrementalSyncStallLimit, () {
+        Logger.error(
+          'Incremental sync made no progress for ${_incrementalSyncStallLimit.inMinutes} minutes. Stopping it.',
+          tag: 'Incremental Chat Sync',
+        );
+        syncIsolate.stop();
+      });
+    }
 
     // Per-page tracking: record message IDs and chat subtitle message IDs that were
     // already applied by per-page events so the final return can skip redundant work.
@@ -108,6 +135,7 @@ class SyncService {
     // This runs on the UI thread (isolate event listeners are invoked synchronously),
     // so a page of up to `batchSize` messages must never be hydrated in one block.
     Future<void> onPageComplete(dynamic data) async {
+      armStallTimer();
       if (data is! Map<String, dynamic>) return;
       final messageIdsByChat =
           (data['messageIdsByChat'] as Map).map((k, v) => MapEntry(k as String, (v as List).cast<int>()));
@@ -151,15 +179,18 @@ class SyncService {
       }
     }
 
-    // Events arrive on the instance that runs the sync, so listen there.
-    final GlobalIsolate syncIsolate =
-        useGlobalIsolate ? GetIt.I<GlobalIsolate>() : GetIt.I<IncrementalSyncIsolate>();
     syncIsolate.addEventListener(IsolateEvent.incrementalSyncPageComplete, onPageComplete);
+    armStallTimer();
 
     try {
       Logger.info('Starting incremental chat sync...', tag: 'Incremental Chat Sync');
       final chatStopwatch = Stopwatch()..start();
-      final syncedMessages = await SyncInterface.performIncrementalSync(useGlobalIsolate: useGlobalIsolate);
+      final List<Message> syncedMessages;
+      try {
+        syncedMessages = await SyncInterface.performIncrementalSync(useGlobalIsolate: useGlobalIsolate);
+      } finally {
+        stallTimer?.cancel();
+      }
       if (syncedMessages.isNotEmpty) {
         // latestMessageIdPerChat is keyed by chat GUID, so syncedMessages already contains
         // at most one message per chat. Deduplicate defensively by keeping the latest
@@ -256,8 +287,6 @@ class SyncService {
     } else if (SettingsSvc.settings.showIncrementalSync.value) {
       await showToast('Incremental sync complete');
     }
-
-    isIncrementalSyncing.value = false;
   }
 
   /// The one pending catch-up sync, if a [startIncrementalSync] `catchUp` request was held off.

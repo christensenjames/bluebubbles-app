@@ -8,7 +8,6 @@ import 'package:bluebubbles/services/isolates/isolate_actions.dart';
 /// This isolate is lighter than the global isolate and only loads services needed for sync
 class IncrementalSyncIsolate extends GlobalIsolate {
   IncrementalSyncIsolate({
-    super.taskTimeout = const Duration(minutes: 5),
     super.startupTimeout = const Duration(seconds: 30),
     super.idleTimeout = Duration.zero,
   });

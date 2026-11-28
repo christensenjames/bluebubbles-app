@@ -48,7 +48,15 @@ IDLE → IN_PROGRESS → COMPLETED_SUCCESS
 
 ## Platform Notes
 - Desktop (Windows): `full_sync_manager.dart` updates the taskbar progress bar during sync
-- Incremental sync is resumable — markers saved to prefs so a crash mid-sync can continue
+- Incremental sync is not resumable: markers are saved only in `complete()`, after every page has synced. A sync
+  that fails or is killed partway restarts from the same markers.
+  `SyncInterface.performIncrementalSync` sends with no task timeout. Only `SyncService.startIncrementalSync`
+  bounds it, and only on `IncrementalSyncIsolate`: a sync that sends no progress event for 5 minutes has that isolate
+  stopped and counts as failed. Progress events are the per-page event, also sent with empty maps after each chat's
+  bulk sync, each participant fetch and each `complete()` step. A single page download that takes 5 minutes sends
+  none, so it is stopped (the old 5-minute task timeout killed it too). A `useGlobalIsolate` sync (app resume) has no
+  bound, because stopping the global isolate would fail every other pending request. Dio's receive timeout only
+  limits the gap between bytes, not the whole sync.
 
 ## Triggering a Sync
 Call through `SyncService`, not individual managers directly.

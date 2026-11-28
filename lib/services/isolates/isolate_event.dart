@@ -36,6 +36,7 @@ enum IsolateEvent {
   /// Payload: `Map<String, dynamic>` with keys:
   ///   `messageIdsByChat`       — `Map<String, List<int>>` chatGuid → DB IDs saved in this page
   ///   `latestMessageIdPerChat` — `Map<String, int>` chatGuid → latest message DB ID in this page
+  /// Also emitted with both maps empty as a progress signal while a page is still being processed.
   incrementalSyncPageComplete,
 
   /// Emitted periodically while a storage analysis walks the attachments directory.

@@ -67,6 +67,13 @@
 - **Video thumbnails:** failed HDR probes now write the thumbnail to `<video>.v2.unprobed`, overwritten on each failed probe, instead of caching an unconverted one as `.v2.thumbnail`. Previews keep showing it, and the video is probed again once per app session; a successful probe replaces it with `.v2.thumbnail` and deletes it. Clearing thumbnails and conversions removes it.
 - **Video thumbnails:** failed HDR probes now write the thumbnail to `<video>.v2.unprobed`, overwritten on each failed probe, instead of caching an unconverted one as `.v2.thumbnail`, so a later attempt can retry. Clearing thumbnails and conversions removes it.
 - **Video thumbnails:** thumbnails now generate for videos whose file names contain quotes or backslashes.
+## 2026-11-27 — Long incremental syncs are no longer killed after 5 minutes
+
+- **Sync:** an incremental sync that ran past 5 minutes was cut off and its isolate killed before
+  the sync markers were saved, so the next attempt started over from the same place and hit the
+  same limit. It now has no overall time limit. A sync on the dedicated sync isolate is stopped and
+  reported as failed only after 5 minutes without any sync progress. A sync started on app resume
+  runs on the shared isolate, which is never stopped for it, so it stays unbounded as before.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 
