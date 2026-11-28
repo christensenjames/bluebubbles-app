@@ -42,6 +42,14 @@ void main() {
       expect(redactPassword('"/?guid=secret"'), '"/?guid=***"');
     });
 
+    test('masks a guid after ? or & but not message GUIDs in log text', () {
+      expect(redactPassword('?guid=secret'), '?guid=***');
+      expect(redactPassword('&guid=secret'), '&guid=***');
+      expect(redactPassword('%26guid%3Dsecret'), '%26guid=***');
+      expect(redactPassword('[new-message] START guid=abc tempGuid=def'), '[new-message] START guid=abc tempGuid=def');
+      expect(redactPassword('Guid=abc'), 'Guid=abc');
+    });
+
     test('redacts a password containing a single quote, which Uri.encodeComponent leaves unencoded', () {
       expect(redactPassword("'/?guid=it's&x=1"), "'/?guid=***&x=1");
       expect(redactPassword("/?guid=it's#frag"), '/?guid=***#frag');
