@@ -1,6 +1,7 @@
 import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/env.dart';
+import 'package:bluebubbles/helpers/ui/reaction_helpers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/test_database.dart';
@@ -52,6 +53,39 @@ void main() {
     expect(result.error, 1);
     expect(result.dateEdited!.millisecondsSinceEpoch, edited.millisecondsSinceEpoch);
     expect(result.associatedMessageGuid, 'first');
+  });
+
+  test('incoming relink retires earlier game turns without overwriting newer fields', () async {
+    const bundle = 'com.apple.messages.MSMessageExtensionBalloonPlugin:team:com.gamerdelights.gamepigeon.ext';
+    final first = Message(guid: 'first', dateCreated: created, balloonBundleId: bundle);
+    final stored = Message(
+      guid: 'turn',
+      text: 'new',
+      dateCreated: created.add(const Duration(minutes: 1)),
+      dateEdited: edited,
+      error: 1,
+      balloonBundleId: bundle,
+    );
+    Database.messages.putMany([first, stored]);
+    final older = Message(
+      guid: 'turn',
+      text: 'old',
+      dateCreated: stored.dateCreated,
+      balloonBundleId: bundle,
+      associatedMessageType: AppSessionTypes.UPDATE,
+      associatedMessageGuid: 'first',
+    );
+
+    final result = await Message.replaceMessage('turn', older, onlyIfShouldReplace: true, allowRelink: true);
+
+    expect(result.text, 'new');
+    expect(result.error, 1);
+    expect(result.dateEdited!.millisecondsSinceEpoch, edited.millisecondsSinceEpoch);
+    expect(result.associatedMessageType, AppSessionTypes.UPDATE);
+    expect(result.associatedMessageGuid, 'first');
+    final retired = Database.messages.get(first.id!)!;
+    expect(retired.associatedMessageType, AppSessionTypes.SUPERSEDED);
+    expect(retired.associatedMessageGuid, 'first');
   });
 
   test('replacement remains unconditional by default', () async {

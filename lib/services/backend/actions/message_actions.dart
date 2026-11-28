@@ -72,6 +72,7 @@ class MessageActions {
           }
           existing.associatedMessageType = relinkedType;
           messageBox.put(existing, mode: PutMode.update);
+          retireEarlierTurns(existing);
         }
         return existing.id!;
       }
