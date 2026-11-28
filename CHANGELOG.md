@@ -65,6 +65,8 @@
 ## 2026-11-27 - Video thumbnails
 
 - **Video thumbnails:** failed HDR probes now write the thumbnail to `<video>.v2.unprobed`, overwritten on each failed probe, instead of caching an unconverted one as `.v2.thumbnail`. Previews keep showing it, and the video is probed again once per app session; a successful probe replaces it with `.v2.thumbnail` and deletes it. Clearing thumbnails and conversions removes it.
+- **Video thumbnails:** failed HDR probes now write the thumbnail to `<video>.v2.unprobed`, overwritten on each failed probe, instead of caching an unconverted one as `.v2.thumbnail`, so a later attempt can retry. Clearing thumbnails and conversions removes it.
+- **Video thumbnails:** thumbnails now generate for videos whose file names contain quotes or backslashes.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 
