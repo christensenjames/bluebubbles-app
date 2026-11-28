@@ -113,12 +113,9 @@ class SyncService {
     final GlobalIsolate syncIsolate =
         useGlobalIsolate ? GetIt.I<GlobalIsolate>() : GetIt.I<IncrementalSyncIsolate>();
 
-    // A sync with no overall time limit is cut off here once it sends no progress event for the stall limit.
-    // stop() kills the dedicated sync isolate and fails its pending request, so the sync takes the failure path
-    // below. The global isolate is never stopped (stop() fails every request pending on it), so a sync on it has
-    // no time limit.
     Timer? stallTimer;
     void armStallTimer() {
+      // Never stop the global isolate: stop() fails every request pending on it.
       if (useGlobalIsolate) return;
       stallTimer?.cancel();
       stallTimer = Timer(_incrementalSyncStallLimit, () {

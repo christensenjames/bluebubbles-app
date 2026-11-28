@@ -546,16 +546,16 @@ class IncrementalSyncManager extends SyncManager {
     }
 
     // A page with nothing to show still emits: SyncService's stall timer counts each page as progress.
-    if (isIsolate) {
-      final hasLive = pageMessageIdsByChat.isNotEmpty;
+    if (pageMessageIdsByChat.isEmpty) {
+      _emitProgress();
+    } else if (isIsolate) {
       IsolateEventEmitter.emit(IsolateEvent.incrementalSyncPageComplete, {
         'messageIdsByChat': pageMessageIdsByChat,
-        'latestMessageIdPerChat': hasLive ? pageLatestMessageIdPerChat : <String, int>{},
+        'latestMessageIdPerChat': pageLatestMessageIdPerChat,
       });
     }
   }
 
-  /// An empty page event: SyncService re-arms its stall timer on every one, so slow work inside a page still counts.
   void _emitProgress() {
     if (!isIsolate) return;
     IsolateEventEmitter.emit(IsolateEvent.incrementalSyncPageComplete, {
