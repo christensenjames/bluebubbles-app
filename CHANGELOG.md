@@ -43,7 +43,7 @@
   button shows only its icon, also after scrolling to the top. The scroll-to-top arrow now hides
   whenever the list is near the top, where it did nothing. Before, the label hid in an avatar-only list
   only after a divider drag, and scrolling up brought it back.
-## 2026-11-27 — Server password kept out of socket errors
+
 ## 2026-11-27 — Server password kept out of logs and error text
 
 - **Logs:** the log printer now replaces every `guid` query parameter (`?guid=`, `&guid=`, or its percent-, HTML-
@@ -56,17 +56,19 @@
 - **HTTP:** the error a failed server request hands back has its message and its `HttpException` URL
   cleaned. The error text built from a non-JSON error body, a failed send's message text and the FCM
   registration error shown on screen are masked too, and that error text no longer includes the FCM token.
+
 ## 2026-11-27 — Shares cannot attach the app's own private files
 
 - **Sharing (Android):** a share that points at a file inside the app's own data directory (such as
   `shared_prefs`, which holds the server password) is skipped and counted as a failed file; only the
   cache folders the app copies `content://` shares into are accepted. A `content://` share served by
   the app's own file provider is skipped the same way.
-## 2026-11-27 - Video thumbnails
+
+## 2026-11-27 — Video thumbnails
 
 - **Video thumbnails:** failed HDR probes now write the thumbnail to `<video>.v2.unprobed`, overwritten on each failed probe, instead of caching an unconverted one as `.v2.thumbnail`. Previews keep showing it, and the video is probed again once per app session; a successful probe replaces it with `.v2.thumbnail` and deletes it. Clearing thumbnails and conversions removes it.
-- **Video thumbnails:** failed HDR probes now write the thumbnail to `<video>.v2.unprobed`, overwritten on each failed probe, instead of caching an unconverted one as `.v2.thumbnail`, so a later attempt can retry. Clearing thumbnails and conversions removes it.
 - **Video thumbnails:** thumbnails now generate for videos whose file names contain quotes or backslashes.
+
 ## 2026-11-27 — Long incremental syncs are no longer killed after 5 minutes
 
 - **Sync:** an incremental sync that ran past 5 minutes was cut off and its isolate killed before
@@ -74,6 +76,7 @@
   same limit. It now has no overall time limit. A sync on the dedicated sync isolate is stopped and
   reported as failed only after 5 minutes without any sync progress. A sync started on app resume
   runs on the shared isolate, which is never stopped for it, so it stays unbounded as before.
+
 ## 2026-11-27 — Incremental sync no longer skips messages or restores old group names
 
 - **Sync:** only the new-message pass moves the saved ROWID marker. The read/delivery, edit and unsend passes could
@@ -85,6 +88,7 @@
   pages, not per page.
 - No test reaches either rule: both sit inside `IncrementalSyncManager.syncMessages`, which needs the server API
   service and settings registered in GetIt, and the test helpers register only the logger.
+
 ## 2026-11-27 — Sent message confirmation
 
 - **Sending:** when a socket or push copy arrives before the HTTP confirmation, an equally recent
