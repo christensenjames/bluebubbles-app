@@ -795,38 +795,33 @@ class AttachmentsService extends GetxService {
 
     bool success;
 
+    // Forced -f mjpeg: the cached and unprobed dest paths have no image extension for ffmpeg to
+    // infer a format from.
+    final args = [
+      '-y',
+      '-i', filePath,
+      '-vf', filter,
+      '-frames:v', '1',
+      '-q:v', '2',
+      '-f', 'mjpeg',
+      destPath,
+    ];
+
     try {
       if (_useSystemFfmpeg) {
-        // Process.run bypasses the shell and resolves `ffmpeg` on PATH, so the args go in as a
-        // list and the paths need no quoting or escaping.
-        final result = await Process.run('ffmpeg', [
-          '-y',
-          '-i', filePath,
-          '-vf', filter,
-          '-frames:v', '1',
-          '-q:v', '2',
-          // Forces the output muxer -- the cached and unprobed dest paths have no image extension
-          // for ffmpeg to infer a format from.
-          '-f', 'mjpeg',
-          destPath,
-        ]);
+        final result = await Process.run('ffmpeg', args);
         success = result.exitCode == 0;
         if (!success) {
           Logger.warn('ffmpeg thumbnail failed for $filePath (rc=${result.exitCode}) stderr=${result.stderr}',
               tag: 'VideoThumbnail');
         }
       } else {
-        final command = '-y '
-            '-i "${_ffmpegEscapePath(filePath)}" '
-            '-vf "$filter" '
-            '-frames:v 1 -q:v 2 -f mjpeg '
-            '"${_ffmpegEscapePath(destPath)}"';
-        final session = await FFmpegKit.execute(command);
+        final session = await FFmpegKit.executeWithArguments(args);
         final returnCode = await session.getReturnCode();
         success = ReturnCode.isSuccess(returnCode);
         if (!success) {
           final logs = await session.getAllLogsAsString();
-          Logger.warn('ffmpeg thumbnail failed for $filePath (rc=$returnCode) command="$command" logs=$logs',
+          Logger.warn('ffmpeg thumbnail failed for $filePath (rc=$returnCode) command="${args.join(' ')}" logs=$logs',
               tag: 'VideoThumbnail');
         }
       }
@@ -843,9 +838,6 @@ class AttachmentsService extends GetxService {
     }
     return destPath;
   }
-
-  /// Escapes a path for safe interpolation inside a double-quoted ffmpeg command argument.
-  String _ffmpegEscapePath(String path) => path.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
 
   /// Thumbnails were historically generated at 128px, which looks blurry now that video previews
   /// render at message-bubble size — treat those disk caches as stale so they get regenerated.
