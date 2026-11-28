@@ -253,7 +253,7 @@ class Message {
   }
 
   static Future<Message> replaceMessage(String? oldGuid, Message newMessage,
-      {bool awaitNewMessageEvent = true, Chat? chat}) async {
+      {bool awaitNewMessageEvent = true, Chat? chat, bool onlyIfShouldReplace = false, bool allowRelink = false}) async {
     if (newMessage.handle == null && newMessage.handleId != null) {
       newMessage.handle = Handle.findOne(originalROWID: newMessage.handleId);
     }

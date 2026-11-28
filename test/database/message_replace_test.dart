@@ -41,6 +41,19 @@ void main() {
     expect(Database.messages.get(stored.id!)!.country, 'US');
   });
 
+  test('incoming relink preserves newer receipt and error fields', () async {
+    final stored = Message(guid: 'message', text: 'new', dateCreated: created, dateEdited: edited, error: 1);
+    Database.messages.put(stored);
+    final older = Message(guid: 'message', text: 'old', dateCreated: created, associatedMessageGuid: 'first');
+
+    final result = await Message.replaceMessage('message', older, onlyIfShouldReplace: true, allowRelink: true);
+
+    expect(result.text, 'new');
+    expect(result.error, 1);
+    expect(result.dateEdited!.millisecondsSinceEpoch, edited.millisecondsSinceEpoch);
+    expect(result.associatedMessageGuid, 'first');
+  });
+
   test('replacement remains unconditional by default', () async {
     final stored = Message(guid: 'message', text: 'edited', dateCreated: created, dateEdited: edited);
     Database.messages.put(stored);

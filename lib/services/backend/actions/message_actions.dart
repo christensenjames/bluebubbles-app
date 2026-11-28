@@ -59,7 +59,20 @@ class MessageActions {
       if (existing == null) {
         throw Exception("Cannot replace on a null existing message!!");
       }
+      final relinkedType = AppSessionTypes.mergedType(existing.balloonBundleId,
+          existing.associatedMessageType, inputNewMessage.associatedMessageType);
+      final relinked = data['allowRelink'] == true &&
+          (relinkedType != existing.associatedMessageType ||
+              (relinkedType == inputNewMessage.associatedMessageType &&
+                  inputNewMessage.associatedMessageGuid != existing.associatedMessageGuid));
       if (data['onlyIfShouldReplace'] == true && !inputNewMessage.shouldReplace(existing)) {
+        if (relinked) {
+          if (relinkedType == inputNewMessage.associatedMessageType) {
+            existing.associatedMessageGuid = inputNewMessage.associatedMessageGuid ?? existing.associatedMessageGuid;
+          }
+          existing.associatedMessageType = relinkedType;
+          messageBox.put(existing, mode: PutMode.update);
+        }
         return existing.id!;
       }
 

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:bluebubbles/database/models.dart';
+import 'package:bluebubbles/helpers/network/network_error_handler.dart';
 import 'package:bluebubbles/services/network/http_service.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:dio/dio.dart';
@@ -60,9 +62,47 @@ void main() {
     expect(printed, contains('Failed Request'));
     expect(printed, isNot(contains('secret')));
   });
+
+  test('redacts nested JSON error bodies before returning them to send callers', () async {
+    final options = RequestOptions(path: 'https://x.example/send', responseType: ResponseType.json);
+    final handler = _CapturingHandler();
+    ApiInterceptor().onError(
+      DioException(
+        requestOptions: options,
+        response: Response(requestOptions: options, statusCode: 500, data: {
+          'error': {
+            'type': 'Error',
+            'message': 'failed https://x.example/send?guid=secret',
+            'details': ['https://x.example/?guid=secret'],
+          },
+        }),
+      ),
+      handler,
+    );
+    final response = await handler.resolved();
+    expect(response.data.toString(), isNot(contains('secret')));
+    expect(handleSendError(response, Message()).errorMessage, contains('guid=***'));
+  });
+
+  test('redacts plain error bodies in the JSON envelope', () async {
+    final options = RequestOptions(path: 'https://x.example/send', responseType: ResponseType.json);
+    final handler = _CapturingHandler();
+    ApiInterceptor().onError(
+      DioException(
+        requestOptions: options,
+        response: Response(requestOptions: options, statusCode: 500, data: 'https://x.example/?guid=secret'),
+      ),
+      handler,
+    );
+    final response = await handler.resolved();
+    expect(response.data['error']['message'], 'https://x.example/?guid=***');
+    expect(handleSendError(response, Message()).errorMessage, contains('guid=***'));
+  });
 }
 
 class _CapturingHandler extends ErrorInterceptorHandler {
+  Future<Response> resolved() async => (await future).data as Response;
+
   // dio completes the handler's future with an error that carries the next interceptor state.
   Future<DioException> passedOn() async {
     try {

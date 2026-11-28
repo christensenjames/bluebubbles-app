@@ -25,11 +25,13 @@ class MessageInterface {
     required String? oldGuid,
     required Map<String, dynamic> newMessageData,
     bool onlyIfShouldReplace = false,
+    bool allowRelink = false,
   }) async {
     final data = {
       'oldGuid': oldGuid,
       'newMessageData': newMessageData,
       'onlyIfShouldReplace': onlyIfShouldReplace,
+      'allowRelink': allowRelink,
     };
 
     late int messageId;

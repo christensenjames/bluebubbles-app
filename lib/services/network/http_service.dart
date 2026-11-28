@@ -312,7 +312,10 @@ class ApiInterceptor extends Interceptor {
     // every one of them with null — and ChatsService.getMessages passes that
     // straight to completeError, which rejects null with
     // "type 'Null' is not a subtype of type 'Object'".
-    if (err.response != null && err.response!.data is Map) return handler.resolve(err.response!);
+    if (err.response != null && err.response!.data is Map) {
+      err.response!.data = _redactErrorData(err.response!.data);
+      return handler.resolve(err.response!);
+    }
     if (err.response != null) {
       final body = redactPassword(err.response!.data.toString());
       return handler.resolve(Response(data: {
@@ -337,6 +340,13 @@ class ApiInterceptor extends Interceptor {
     }
     return super.onError(_withoutPassword(err), handler);
   }
+}
+
+dynamic _redactErrorData(dynamic value) {
+  if (value is String) return redactPassword(value);
+  if (value is List) return value.map(_redactErrorData).toList();
+  if (value is Map) return value.map((key, value) => MapEntry(key, _redactErrorData(value)));
+  return value;
 }
 
 /// Callers show a failed request's error, and dart:io's [HttpException] carries the request URL.

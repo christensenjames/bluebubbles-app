@@ -684,7 +684,7 @@ class IncomingMessageHandler {
           relinkedType != alreadyPresent.associatedMessageType ||
           (relinkedType == replacement.associatedMessageType &&
               replacement.associatedMessageGuid != alreadyPresent.associatedMessageGuid)) {
-        await Message.replaceMessage(replacement.guid, replacement);
+        await Message.replaceMessage(replacement.guid, replacement, onlyIfShouldReplace: true, allowRelink: true);
         written = true;
       }
 
