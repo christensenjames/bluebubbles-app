@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-27 — Avatar initials and chat headers
+
+- Avatar initials now include letters from non-English names.
+- Chats without handles no longer show actions that need a contact or crash in headers and typing indicators.
+- Conversation details and Samsung's unread count now label chats and members accurately.
+
 ## 2026-11-25 — Back shows the chat list again on phones
 
 - **Navigation (phone layout):** upstream v2.1.6 moved chats and Settings pages into the split

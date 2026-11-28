@@ -171,20 +171,22 @@ class _ChatInfoState extends State<ChatInfo> with ThemeHelpers {
               mainAxisAlignment: kIsWeb || kIsDesktop ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
               children: intersperse(const SizedBox(width: 5), [
                 if (canCall) CallButton(tileColor: tileColor, chat: chat, iOS: iOS),
-                VideoCallButton(tileColor: tileColor, chat: chat, iOS: iOS),
+                if (chat.handles.isNotEmpty) VideoCallButton(tileColor: tileColor, chat: chat, iOS: iOS),
                 if (canFaceTime(chat)) FaceTimeButton(tileColor: tileColor, chat: chat, iOS: iOS),
                 if (chat.handles.isNotEmpty &&
                     ((chat.handles.first.contactsV2.firstOrNull?.emailAddresses.isNotEmpty ?? false) ||
                         chat.handles.first.address.contains("@")))
                   MailButton(tileColor: tileColor, chat: chat, iOS: iOS),
-                if (!kIsWeb && !kIsDesktop) InfoButton(tileColor: tileColor, chat: chat, iOS: iOS),
+                if (!kIsWeb && !kIsDesktop && chat.handles.isNotEmpty)
+                  InfoButton(tileColor: tileColor, chat: chat, iOS: iOS),
               ]).toList(),
             ),
           ),
         if (chat.isGroup)
           Padding(
             padding: const EdgeInsets.only(left: 20.0, top: 20.0, bottom: 5.0),
-            child: Text("${chat.people.length} ${iOS ? "OTHER MEMBERS" : "OTHER PEOPLE"}",
+            child: Text(
+                "${chat.people.length} ${iOS ? "OTHER MEMBER${chat.people.length == 1 ? "" : "S"}" : "OTHER PEOPLE"}",
                 style: context.theme.textTheme.bodyMedium!.copyWith(color: context.theme.colorScheme.outline)),
           ),
       ]),
@@ -206,14 +208,15 @@ class InfoButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final handle = chat.handles.firstOrNull;
+    if (handle == null) return const SizedBox.shrink();
     return Expanded(
       child: Material(
         borderRadius: BorderRadius.circular(15),
         color: tileColor,
         child: InkWell(
           onTap: () async {
-            final contact = chat.handles.first.contactsV2.firstOrNull;
-            final handle = chat.handles.first;
+            final contact = handle.contactsV2.firstOrNull;
             if (contact == null || !contact.isNative) {
               await MethodChannelSvc.actions.openContactForm(
                 address: handle.address,
@@ -321,18 +324,20 @@ class VideoCallButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final handle = chat.handles.firstOrNull;
+    if (handle == null) return const SizedBox.shrink();
     return Expanded(
       child: Material(
         borderRadius: BorderRadius.circular(15),
         color: tileColor,
         child: InkWell(
           onTap: () {
-            final contact = chat.handles.first.contactsV2.firstOrNull;
-            showAddressPicker(contact, chat.handles.first, context, video: true);
+            final contact = handle.contactsV2.firstOrNull;
+            showAddressPicker(contact, handle, context, video: true);
           },
           onLongPress: () {
-            final contact = chat.handles.first.contactsV2.firstOrNull;
-            showAddressPicker(contact, chat.handles.first, context, isLongPressed: true, video: true);
+            final contact = handle.contactsV2.firstOrNull;
+            showAddressPicker(contact, handle, context, isLongPressed: true, video: true);
           },
           borderRadius: BorderRadius.circular(15),
           child: SizedBox(

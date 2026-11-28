@@ -176,7 +176,7 @@ class _ExpandedHeaderTextState extends CustomState<ExpandedHeaderText, void, Con
                 : controller.showUnknownSenders
                     ? "Unknown Senders"
                     : controller.showSpam ? "Likely spam" : unreadChats > 0
-                        ? "$unreadChats unread message${unreadChats > 1 ? "s" : ""}"
+                        ? "$unreadChats unread chat${unreadChats > 1 ? "s" : ""}"
                         : "Messages",
         style: context.theme.textTheme.displaySmall!.copyWith(color: context.theme.colorScheme.onSurface),
         textAlign: TextAlign.center,

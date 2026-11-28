@@ -154,15 +154,15 @@ extension FormatStatCount on num {
   }
 }
 
+final RegExp _unicodeLetter = RegExp(r'\p{L}', unicode: true);
+
 extension StringAlpha on String? {
-  /// Returns the first ASCII alphabetical character from the string, uppercased,
-  /// or null if the string is null / contains no alphabetical characters.
+  /// Returns the first alphabetical grapheme, uppercased, or null if none is found.
   String? get firstAlpha {
     if (this == null) return null;
-    for (int i = 0; i < this!.length; i++) {
-      final c = this!.codeUnitAt(i);
-      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
-        return String.fromCharCode(c & ~0x20); // force uppercase
+    for (final character in this!.characters) {
+      if (_unicodeLetter.hasMatch(character)) {
+        return character.toUpperCase();
       }
     }
     return null;
