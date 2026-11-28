@@ -17,6 +17,7 @@ BlueBubbles is an open-source, cross-platform ecosystem of apps that brings iMes
 - Create new chats and group conversations
 - Mute or archive conversations
 - Share your location
+- User-requested attachment downloads preserve full resolution, even on mobile data; Download, Share, and the message-menu Download replace an already-cached resized copy with the original before exporting
 
 ### Customization
 

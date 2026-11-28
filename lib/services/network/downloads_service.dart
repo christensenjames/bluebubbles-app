@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bluebubbles/utils/file_utils.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:bluebubbles/helpers/helpers.dart';
@@ -8,6 +10,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:path/path.dart' as p;
 import 'package:universal_io/io.dart';
 
 /// Download state for attachments
@@ -33,6 +36,11 @@ enum AttachmentDownloadState {
 AttachmentDownloadService AttachmentDownloader = Get.isRegistered<AttachmentDownloadService>()
     ? Get.find<AttachmentDownloadService>()
     : Get.put(AttachmentDownloadService());
+
+class AttachmentDownloadCancelled implements Exception {
+  @override
+  String toString() => 'Download canceled';
+}
 
 class AttachmentDownloadService extends GetxService {
   final RxList<String> downloaders = <String>[].obs;
@@ -91,41 +99,75 @@ class AttachmentDownloadService extends GetxService {
   void clearControllerForGuid(String guid, {bool deleteRegistered = true}) {
     _removeGuidFromQueueMap(guid);
     if (Get.isRegistered<AttachmentDownloadController>(tag: guid)) {
-      // Abort any in-flight request before dropping the registration -- otherwise
-      // a still-running fetchAttachment() keeps writing to the same deterministic
-      // `.part` path a freshly-started controller (or a redownload's file wipe)
-      // will also touch, and whichever one loses the race hits a rename/delete on
-      // a file the other side already moved out from under it.
       Get.find<AttachmentDownloadController>(tag: guid).cancel();
-      if (deleteRegistered) {
-        Get.delete<AttachmentDownloadController>(tag: guid);
-      }
+      if (deleteRegistered) Get.delete<AttachmentDownloadController>(tag: guid);
     }
+    _fetchNext();
   }
 
-  AttachmentDownloadController startDownload(Attachment a,
-      {Function(PlatformFile)? onComplete, Function? onError, bool forceFresh = false}) {
+  AttachmentDownloadController startDownload(
+    Attachment a, {
+    Function(PlatformFile)? onComplete,
+    Function? onError,
+    bool isExplicitDownload = false,
+    bool suppressAutoSave = false,
+    bool forceFresh = false,
+    bool deferred = false,
+  }) {
     final guid = a.guid;
-    if (guid != null && forceFresh) {
-      clearControllerForGuid(guid);
-    }
-
-    if (guid != null) {
+    final previous = guid != null && forceFresh ? getController(guid) : null;
+    if (!forceFresh && guid != null) {
       final existing = getController(guid);
       if (existing != null) {
+        if (isExplicitDownload) existing._isExplicitDownload = true;
+        if (suppressAutoSave) existing._suppressAutoSave = true;
         if (onComplete != null) existing.completeFuncs.add(onComplete);
         if (onError != null) existing.errorFuncs.add(onError);
         return existing;
       }
     }
+    final replacement = AttachmentDownloadController(
+      attachment: a,
+      onComplete: onComplete,
+      onError: onError,
+      isExplicitDownload: isExplicitDownload,
+      suppressAutoSave: suppressAutoSave,
+    ).._deferred = deferred;
+    if (previous != null) {
+      previous.cancel(replacement: replacement);
+      _removeGuidFromQueueMap(guid!);
+      Get.delete<AttachmentDownloadController>(tag: guid);
+    }
 
-    return Get.put(
-        AttachmentDownloadController(
-          attachment: a,
-          onComplete: onComplete,
-          onError: onError,
-        ),
-        tag: a.guid!);
+    if (forceFresh && !kIsWeb) {
+      unawaited(_deleteLeftoverStaging(a, {
+        replacement._stagingPath(a.path),
+        if (previous != null) previous._stagingPath(a.path),
+      }));
+    }
+
+    return Get.put(replacement, tag: a.guid!);
+  }
+
+  /// A download killed with the app leaves its `<name>.<id>.part` file behind; no controller knows its id any more.
+  Future<void> _deleteLeftoverStaging(Attachment a, Set<String> owned) async {
+    try {
+      final dir = Directory(p.dirname(a.path));
+      if (!await dir.exists()) return;
+      final prefix = "${p.basename(a.path)}.";
+      final leftovers = await dir
+          .list()
+          .where((e) {
+            final name = p.basename(e.path);
+            return e is File && name.startsWith(prefix) && name.endsWith(".part") && !owned.contains(e.path);
+          })
+          .toList();
+      for (final file in leftovers) {
+        await file.delete();
+      }
+    } catch (e, s) {
+      Logger.warn("Couldn't delete leftover staging files for ${a.guid}", error: e, trace: s);
+    }
   }
 
   void _addToQueue(AttachmentDownloadController downloader) {
@@ -160,13 +202,13 @@ class AttachmentDownloadService extends GetxService {
       // first check if we have an active chat that needs downloads, if so prioritize that chat
       if (ChatsSvc.activeChat != null && _downloaders.containsKey(ChatsSvc.activeChat!.chat.guid)) {
         activeChatDownloader = _downloaders[ChatsSvc.activeChat!.chat.guid]!
-            .firstWhereOrNull((e) => e.state.value == AttachmentDownloadState.queued);
+            .firstWhereOrNull((e) => e.state.value == AttachmentDownloadState.queued && !e._deferred);
         activeChatDownloader?.fetchAttachment();
       }
       // otherwise just grab a random attachment that needs fetching
       if (activeChatDownloader == null) {
         _downloaders.values.flattened
-            .firstWhereOrNull((e) => e.state.value == AttachmentDownloadState.queued)
+            .firstWhereOrNull((e) => e.state.value == AttachmentDownloadState.queued && !e._deferred)
             ?.fetchAttachment();
       }
     }
@@ -175,6 +217,19 @@ class AttachmentDownloadService extends GetxService {
 
 class AttachmentDownloadController extends GetxController {
   final Attachment attachment;
+  bool _isExplicitDownload;
+  int? _requestedMaxSize;
+  bool _suppressAutoSave;
+  bool _deferred = false;
+  bool _cancelled = false;
+  AttachmentDownloadController? _replacement;
+  AttachmentDownloadController get current => _replacement?.current ?? this;
+  bool get cancelled => current._cancelled;
+  final String _stagingId = randomString(20);
+  String _stagingPath(String savePath) => "$savePath.$_stagingId.part";
+  bool get _needsFullResolution =>
+      _isExplicitDownload && _requestedMaxSize != null && attachment.metadata?['_lowRes'] == true;
+
   final List<Function(PlatformFile)> completeFuncs = [];
   final List<Function> errorFuncs = [];
   final RxnNum progress = RxnNum();
@@ -191,8 +246,7 @@ class AttachmentDownloadController extends GetxController {
   /// they'd otherwise both proceed to issue their own GET for the same file.
   bool _fetchStarted = false;
 
-  /// Set once this download has been failed, so the request-level `catchError`
-  /// and the checks that follow it can't run the error path twice.
+  /// Set once the download fails or is canceled; later checks stop work and the error path runs once.
   bool _failed = false;
 
   /// A 404 tries [_repairStaleGuid] once per controller.
@@ -200,6 +254,8 @@ class AttachmentDownloadController extends GetxController {
 
   AttachmentDownloadController({
     required this.attachment,
+    this._isExplicitDownload = false,
+    this._suppressAutoSave = false,
     Function(PlatformFile)? onComplete,
     Function? onError,
   }) {
@@ -213,11 +269,29 @@ class AttachmentDownloadController extends GetxController {
     super.onInit();
   }
 
-  /// Aborts an in-flight request. Called when a newer controller for the same
-  /// attachment is about to reuse this one's deterministic `.part` path (see
-  /// [AttachmentDownloadService.clearControllerForGuid]).
-  void cancel() {
-    if (_cancelToken?.isCancelled == false) _cancelToken?.cancel('superseded');
+  void release() {
+    _deferred = false;
+    AttachmentDownloader._fetchNext();
+  }
+
+  /// Fails a download that never started as an error, not a user cancel, so waiting exports report the real failure.
+  Future<void> fail(String reason, {Object? error, StackTrace? trace}) =>
+      _failDownload(null, reason, error: error, trace: trace);
+
+  void cancel({AttachmentDownloadController? replacement}) {
+    if (_failed || state.value == AttachmentDownloadState.complete) return;
+    _failed = true;
+    _cancelled = replacement == null;
+    _replacement = replacement;
+    _cancelToken?.cancel('superseded');
+    if (replacement != null) {
+      replacement._isExplicitDownload |= _isExplicitDownload;
+      replacement._suppressAutoSave |= _suppressAutoSave;
+      replacement.completeFuncs.addAll(completeFuncs);
+      replacement.errorFuncs.addAll(errorFuncs);
+    }
+    state.value = AttachmentDownloadState.error;
+    if (replacement == null) _notifyErrors();
   }
 
   /// Every abnormal exit from [fetchAttachment] must come here, or its queue slot is never freed and the queue stalls.
@@ -231,16 +305,14 @@ class AttachmentDownloadController extends GetxController {
       trace: trace,
     );
 
-    // A newer controller for this guid streams into the same `.part` path, so leave it alone.
-    final superseded = Get.isRegistered<AttachmentDownloadController>(tag: attachment.guid) &&
-        !identical(Get.find<AttachmentDownloadController>(tag: attachment.guid), this);
-    if (!kIsWeb && tempPath != null && !superseded) {
-      try {
-        final tempFile = File(tempPath);
-        if (await tempFile.exists()) await tempFile.delete();
-      } catch (_) {}
-    }
+    await _discardTemp(tempPath);
 
+    state.value = AttachmentDownloadState.error;
+    _notifyErrors();
+    AttachmentDownloader._removeFromQueue(this);
+  }
+
+  void _notifyErrors() {
     for (Function f in errorFuncs) {
       try {
         f.call();
@@ -248,9 +320,6 @@ class AttachmentDownloadController extends GetxController {
         Logger.error("Attachment download error callback threw", error: e, trace: s);
       }
     }
-
-    state.value = AttachmentDownloadState.error;
-    AttachmentDownloader._removeFromQueue(this);
   }
 
   /// Swaps a stored GUID the server no longer knows for the current one. Messages renames some attachments
@@ -287,7 +356,7 @@ class AttachmentDownloadController extends GetxController {
       await _failDownload(null, "attachment has no server GUID");
       return;
     }
-    if (_fetchStarted) return;
+    if (_failed || _fetchStarted) return;
     _fetchStarted = true;
     state.value = AttachmentDownloadState.downloading;
     stopwatch.start();
@@ -305,50 +374,53 @@ class AttachmentDownloadController extends GetxController {
     // as readiness, and decoding a partially-written image poisons Flutter's ImageCache
     // with a failure that sticks until the widget is disposed ("Failed to display image").
     final savePath = kIsWeb ? null : attachment.path;
-    final tempPath = savePath == null ? null : "$savePath.part";
-    int? maxSize;
-    if (SettingsSvc.settings.lowQualityImagesOnCellular.value &&
-        !kIsWeb &&
-        attachment.mimeStart == "image" &&
-        attachment.mimeType != "image/gif") {
-      final connectivity = await Connectivity().checkConnectivity();
-      if (!connectivity.contains(ConnectivityResult.wifi) &&
-          !connectivity.contains(ConnectivityResult.ethernet)) {
-        maxSize = 1280;
+    final tempPath = savePath == null ? null : _stagingPath(savePath);
+    final Response response;
+    _requestedMaxSize = null;
+    try {
+      if (!_isExplicitDownload &&
+          SettingsSvc.settings.lowQualityImagesOnCellular.value &&
+          !kIsWeb &&
+          attachment.mimeStart == "image" &&
+          attachment.mimeType != "image/gif") {
+        final connectivity = await Connectivity().checkConnectivity();
+        if (!_isExplicitDownload &&
+            !connectivity.contains(ConnectivityResult.wifi) &&
+            !connectivity.contains(ConnectivityResult.ethernet)) {
+          _requestedMaxSize = 1280;
+        }
       }
-    }
-
-    final Response? response = await HttpSvc.attachment
-        .download(
-      attachment.guid!,
-      savePath: tempPath,
-      maxSize: maxSize,
-      cancelToken: _cancelToken,
-      onReceiveProgress: (count, total) {
-        // `attachment.totalBytes` is preferred on native because dio reports
-        // -1 for `total` when the server omits Content-Length. Either can be
-        // missing, so fall back to whichever is usable rather than asserting
-        // one with `!` -- a throw here fails an otherwise fine download.
-        final int denominator = kIsWeb ? total : (attachment.totalBytes ?? total);
-        setProgress(denominator > 0 ? count / denominator : 0);
-      },
-    )
-        .then<Response?>((r) => r)
-        .catchError((err, stack) async {
-      // null: the GUID was stale and has been repaired, so retry under the new one
+      if (_failed) return;
+      response = await HttpSvc.attachment.download(
+        attachment.guid!,
+        savePath: tempPath,
+        maxSize: _requestedMaxSize,
+        cancelToken: _cancelToken,
+        onReceiveProgress: (count, total) {
+          final int denominator = kIsWeb ? total : (attachment.totalBytes ?? total);
+          setProgress(denominator > 0 ? count / denominator : 0);
+        },
+      );
+    } catch (err, stack) {
+      if (_failed) {
+        await _discardTemp(tempPath);
+        return;
+      }
       if (!_repairTried && err is DioException && err.response?.statusCode == 404) {
         _repairTried = true;
-        if (await _repairStaleGuid()) return null;
+        if (await _repairStaleGuid()) {
+          if (_failed) return;
+          _fetchStarted = false;
+          return fetchAttachment();
+        }
       }
       await _failDownload(tempPath, "request failed", error: err, trace: stack);
-      return Response(requestOptions: RequestOptions(path: ''));
-    });
-
-    if (response == null) {
-      _fetchStarted = false;
-      return fetchAttachment();
+      return;
     }
-    if (_failed) return;
+    if (_failed) {
+      await _discardTemp(tempPath);
+      return;
+    }
 
     Logger.info("Finished downloading attachment");
     if (response.statusCode != 200) {
@@ -356,14 +428,51 @@ class AttachmentDownloadController extends GetxController {
       return;
     }
 
+    if (response.headers.value("x-bb-resized") != null) {
+      attachment.metadata = {...?attachment.metadata, '_lowRes': true};
+      try {
+        await attachment.saveAsync(attachment.message.target);
+      } catch (e, s) {
+        await _failDownload(tempPath, "saving resized status failed", error: e, trace: s);
+        return;
+      }
+      if (_failed) {
+        await _discardTemp(tempPath);
+        return;
+      }
+    }
+
+    PlatformFile? processed;
     try {
-      await _processDownloadedFile(response, savePath, tempPath);
+      processed = await _processDownloadedFile(response, savePath, tempPath);
+      if (!_failed && processed != null && !_needsFullResolution) {
+        attachment.isDownloaded = true;
+        await attachment.saveAsync(attachment.message.target);
+      }
     } catch (e, s) {
       await _failDownload(tempPath, "post-processing failed", error: e, trace: s);
       return;
     }
 
-    if (_failed) return;
+    if (_failed || processed == null) {
+      if (_failed) await _discardTemp(tempPath);
+      return;
+    }
+    if (_needsFullResolution) {
+      _fetchStarted = false;
+      progress.value = null;
+      stopwatch.reset();
+      state.value = AttachmentDownloadState.queued;
+      AttachmentDownloader._fetchNext();
+      return;
+    }
+    if (_isExplicitDownload && attachment.metadata?['_lowRes'] == true) {
+      await _failDownload(tempPath, "server returned a resized original");
+      return;
+    }
+
+    file.value = processed;
+    state.value = AttachmentDownloadState.complete;
 
     // The download is complete and the state machine has said so. Everything
     // past this point is best-effort -- a failure here must not walk that back.
@@ -385,13 +494,17 @@ class AttachmentDownloadController extends GetxController {
     }
   }
 
-  /// Converts the finished response into the on-disk (or in-memory) file and
-  /// marks this controller complete.
-  ///
-  /// Everything in here runs while the UI is showing "Processing...", so any
-  /// throw that escapes it strands the controller in that state — hence the
-  /// caller wrapping this in a try/catch that routes to [_failDownload].
-  Future<void> _processDownloadedFile(Response response, String? savePath, String? tempPath) async {
+  Future<void> _discardTemp(String? path) async {
+    if (path == null || kIsWeb) return;
+    try {
+      final temp = File(path);
+      if (await temp.exists()) await temp.delete();
+    } catch (e, s) {
+      Logger.warn("Couldn't delete staging file $path", error: e, trace: s);
+    }
+  }
+
+  Future<PlatformFile?> _processDownloadedFile(Response response, String? savePath, String? tempPath) async {
     attachment.webUrl = response.requestOptions.path;
     stopwatch.stop();
     Logger.info("Attachment downloaded in ${stopwatch.elapsedMilliseconds} ms");
@@ -415,41 +528,24 @@ class AttachmentDownloadController extends GetxController {
       // atomic rename below.
       if (attachment.mimeType == "image/gif" && tempPath != null) {
         final fileBytes = await File(tempPath).readAsBytes();
+        if (_failed) return null;
         final optimizedBytes = await fixSpeedyGifs(fileBytes);
+        if (_failed) return null;
         await File(tempPath).writeAsBytes(optimizedBytes);
       }
+      if (_failed) return null;
 
-      // Atomically move the completed file into its final path. Only now does
-      // attachment.path exist, so readers can never observe partial content.
-      // (moveFile drops to a copy when the two paths are on different volumes —
-      // a save location on another drive — which readers can observe partially.)
       if (tempPath != null && savePath != null) {
-        try {
-          await moveFile(File(tempPath), savePath);
-        } on PathNotFoundException {
-          // The `.part` file is gone. cancel() closes most of this race, but a
-          // download that had already finished writing (just not renamed yet)
-          // when a newer request superseded it can still lose it. If savePath
-          // exists, the newer request already won and renamed its own copy in
-          // -- there's nothing left for this one to do. Otherwise this really
-          // is a lost file, so fail the same way the request-level catchError
-          // above does rather than letting this escape as an unhandled Future
-          // rejection (fetchAttachment() is fired off without being awaited).
-          if (!await File(savePath).exists()) {
-            await _failDownload(tempPath, "temp file lost before rename");
-            return;
-          }
-        }
+        await moveFile(File(tempPath), savePath);
       }
     }
 
     final isLowRes = response.headers.value("x-bb-resized") != null;
     final wasLowRes = attachment.metadata?['_lowRes'] == true;
-    if (isLowRes) {
-      attachment.metadata = {...?attachment.metadata, '_lowRes': true};
-    } else {
+    if (!isLowRes) {
       if (wasLowRes) {
         await AttachmentsSvc.prepareAttachmentReplacement(attachment, deleteOriginal: false);
+        if (_failed) return null;
       }
       attachment.metadata?.remove('_lowRes');
     }
@@ -458,25 +554,18 @@ class AttachmentDownloadController extends GetxController {
     if (!kIsWeb && attachment.mimeStart == "image") {
       try {
         await AttachmentsSvc.loadImageProperties(attachment, actualPath: attachment.path);
+        if (_failed) return null;
       } catch (ex) {
         Logger.warn("Failed to load image properties", error: ex);
       }
     }
 
-    // Create the PlatformFile
-    file.value = PlatformFile(
+    return PlatformFile(
       name: attachment.transferName!,
       path: kIsWeb ? null : attachment.path,
       size: kIsWeb ? bytes!.length : await File(attachment.path).length(),
       bytes: kIsWeb ? bytes : null,
     );
-
-    // Mark attachment as downloaded and save to database
-    attachment.isDownloaded = true;
-    await attachment.saveAsync(attachment.message.target);
-
-    // Mark as complete
-    state.value = AttachmentDownloadState.complete;
   }
 
   /// Optional work that runs after the download has already been marked
@@ -490,6 +579,7 @@ class AttachmentDownloadController extends GetxController {
 
     // Auto-save handling
     if (SettingsSvc.settings.autoSave.value &&
+        !_suppressAutoSave &&
         attachment.metadata?['_lowRes'] != true &&
         !kIsWeb &&
         !kIsDesktop &&

@@ -93,6 +93,15 @@
 
 - **Sending:** when a socket or push copy arrives before the HTTP confirmation, an equally recent
   HTTP copy can now fill missing formatting and other push-omitted fields in the saved message.
+## 2026-11-27 — Full-resolution attachment downloads
+
+- **Attachments:** user-requested downloads, re-downloads, saves and shares fetch the original even
+  when cellular image resizing is enabled. Automatic downloads still use the cellular size limit.
+  An explicit request joining a resized transfer waits for a full-resolution retry before exporting.
+- **Attachments:** interrupted original-resolution retries keep the resized file marked as such.
+  Re-downloads preserve waiting exports, canceled downloads release the queue, and explicit saves
+  avoid duplicate auto-saves. Saves and shares use the original bytes, not display conversions;
+  a server response still marked resized is reported as a failed original download.
 
 ## 2026-11-25 — Back shows the chat list again on phones
 

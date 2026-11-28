@@ -33,11 +33,13 @@ class FullscreenImage extends StatefulWidget {
     this.onDismissProgress,
     this.onDismiss,
     this.heroTag,
+    this.fileRevision = 0,
     this.onOpenCollectionGallery,
   });
 
   final PlatformFile file;
   final Attachment attachment;
+  final int fileRevision;
   final bool showInteractions;
   final Function(ScrollPhysics) updatePhysics;
   final Function(bool)? onOverlayToggle;
@@ -95,7 +97,7 @@ class _FullscreenImageState extends State<FullscreenImage>
     final changed = widget.file.path == null
         ? !identical(oldWidget.file, widget.file)
         : oldWidget.file.path != widget.file.path;
-    if (changed) _replaceFile(widget.file);
+    if (changed || oldWidget.fileRevision != widget.fileRevision) unawaited(_replaceFile(widget.file));
   }
 
   void _watchAttachmentFile() {
@@ -107,16 +109,27 @@ class _FullscreenImageState extends State<FullscreenImage>
     final state = maybeFindMessagesSvc(chatGuid)?.getAttachmentState(messageGuid, attachmentGuid);
     if (state == null) return;
     _resolvedFileWorker = ever(state.resolvedFile, (PlatformFile? updatedFile) {
-      if (updatedFile != null) _replaceFile(updatedFile);
+      if (updatedFile != null) unawaited(_replaceFile(updatedFile));
     });
   }
 
-  void _replaceFile(PlatformFile updatedFile) {
+  Future<void> _replaceFile(PlatformFile updatedFile) async {
     if (identical(_currentFile, updatedFile)) return;
+    final oldPath = compatiblePath;
+    if (oldPath != null) {
+      final original = FileImage(File(oldPath));
+      await _screenSized(original).evict();
+      await original.evict();
+      if (!mounted) return;
+    }
+    if (_zoomed) widget.updatePhysics(ThemeSwitcher.getScrollPhysics());
     setState(() {
       _currentFile = updatedFile;
       bytes = null;
       compatiblePath = _readyCompatiblePath(updatedFile);
+      _zoomed = false;
+      _fullResolution = false;
+      _fullResolutionRequested = false;
       hasError = false;
     });
     unawaited(initBytes());
@@ -188,11 +201,29 @@ class _FullscreenImageState extends State<FullscreenImage>
   }
 
   @override
-  void download() => AttachmentsSvc.saveToDisk(file);
+  Future<void> download() async {
+    final exported = await _resolveForExport(forSave: true);
+    if (exported != null) await AttachmentsSvc.saveToDisk(exported);
+  }
 
   @override
-  void shareFile() {
-    if (file.path != null) Share.files([file.path!]);
+  Future<void> shareFile() async {
+    final exported = await _resolveForExport();
+    if (exported?.path != null) Share.files([exported!.path!]);
+  }
+
+  Future<PlatformFile?> _resolveForExport({bool forSave = false}) async {
+    try {
+      return await AttachmentsSvc.resolveExplicitFile(attachment, current: file, forSave: forSave);
+    } on AttachmentDownloadCancelled {
+      showSnackbar('Download canceled', 'The attachment download was canceled.', type: SnackbarType.info);
+      return null;
+    } catch (ex, trace) {
+      Logger.error('Failed to resolve full-resolution file for ${attachment.guid}',
+          error: ex, trace: trace, tag: 'FullscreenImage');
+      showSnackbar('Error', 'Failed to download ${attachment.transferName ?? 'attachment'}!', type: SnackbarType.error);
+      return null;
+    }
   }
 
   @override
@@ -509,7 +540,7 @@ class _FullscreenImageState extends State<FullscreenImage>
                               CupertinoIcons.cloud_download,
                               color: samsung ? Colors.white : context.theme.colorScheme.primary,
                             ),
-                            onPressed: () => AttachmentsSvc.saveToDisk(widget.file),
+                            onPressed: download,
                           ),
                           if (!kIsWeb && !kIsDesktop)
                             IconButton(
@@ -518,11 +549,7 @@ class _FullscreenImageState extends State<FullscreenImage>
                                 CupertinoIcons.share,
                                 color: samsung ? Colors.white : context.theme.colorScheme.primary,
                               ),
-                              onPressed: () {
-                                if (widget.file.path != null) {
-                                  Share.files([widget.file.path!]);
-                                }
-                              },
+                              onPressed: shareFile,
                             ),
                           IconButton(
                             tooltip: "Details",

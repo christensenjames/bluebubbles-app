@@ -84,7 +84,14 @@ class AttachmentsService extends GetxService {
     return File(pathName).existsSync() || _existingConvertedPath(attachment, pathName) != null;
   }
 
-  dynamic getContent(Attachment attachment, {String? path, bool? autoDownload, Function(PlatformFile)? onComplete}) {
+  dynamic getContent(
+    Attachment attachment, {
+    String? path,
+    bool? autoDownload,
+    bool isExplicitDownload = false,
+    bool suppressAutoSave = false,
+    Function(PlatformFile)? onComplete,
+  }) {
     if (attachment.guid?.startsWith("temp") ?? false) {
       final sendProgress = OutgoingMsgHandler.attachmentProgress.firstWhereOrNull((e) => e.guid == attachment.guid);
       if (sendProgress != null) {
@@ -174,7 +181,12 @@ class AttachmentsService extends GetxService {
         // Pre-picked / ephemeral attachments (guid == null) cannot be downloaded; returning
         // the bare Attachment here will show a placeholder in the UI rather than crashing.
         if (attachment.guid != null) {
-          return AttachmentDownloader.startDownload(attachment, onComplete: onComplete);
+          return AttachmentDownloader.startDownload(
+            attachment,
+            isExplicitDownload: isExplicitDownload,
+            suppressAutoSave: suppressAutoSave,
+            onComplete: onComplete,
+          );
         }
         // No GUID and no bytes — return a PlatformFile with whatever path is available.
         return PlatformFile(name: attachment.transferName!, path: path, size: attachment.totalBytes ?? 0);
@@ -192,9 +204,14 @@ class AttachmentsService extends GetxService {
     final convertedPath = _existingConvertedPath(attachment, pathName);
     final localFileExists = hasLocalFile(attachment, path: pathName);
 
+    final needsOriginal =
+        localFileExists &&
+        isExplicitDownload &&
+        (AttachmentDownloader.getController(attachment.guid) != null || _syncLowResFlag(attachment));
+
     // Prefer local file presence over the persisted flag because isDownloaded can
     // drift out of sync with filesystem state (e.g. failed display / stale DB flag).
-    if ((attachment.isDownloaded == true && localFileExists) || localFileExists) {
+    if (localFileExists && !needsOriginal) {
       // For images, check if we need HEIC/TIFF conversion. Both fall back to the
       // original when nothing has been converted yet — iOS/macOS decode HEIC
       // natively, and everywhere else conversion happens on first display.
@@ -210,11 +227,15 @@ class AttachmentsService extends GetxService {
       }
 
       return PlatformFile(name: attachment.transferName!, path: compatiblePath, size: attachment.totalBytes ?? 0);
-      // Check for existing download controller
-    } else if (AttachmentDownloader.getController(attachment.guid) != null) {
-      return AttachmentDownloader.getController(attachment.guid);
-    } else if (autoDownload ?? SettingsSvc.settings.autoDownload.value) {
-      return AttachmentDownloader.startDownload(attachment, onComplete: onComplete);
+    } else if (needsOriginal ||
+        AttachmentDownloader.getController(attachment.guid) != null ||
+        (autoDownload ?? SettingsSvc.settings.autoDownload.value)) {
+      return AttachmentDownloader.startDownload(
+        attachment,
+        isExplicitDownload: isExplicitDownload,
+        suppressAutoSave: suppressAutoSave,
+        onComplete: onComplete,
+      );
     } else {
       return attachment;
     }
@@ -363,8 +384,12 @@ class AttachmentsService extends GetxService {
   /// The attachment's file, downloading it first when it isn't on the device. Null when it can't be fetched,
   /// the download fails, or it stalls for [_stalledDownloadTimeout].
   Future<PlatformFile?> _resolveForSave(Attachment attachment) {
-    final content = getContent(attachment, autoDownload: false);
-    if (content is PlatformFile) return Future.value(content);
+    final content = getContent(attachment, autoDownload: false, isExplicitDownload: true, suppressAutoSave: true);
+    if (content is PlatformFile) {
+      final local = _localOriginal(attachment);
+      if (local != null) return Future.value(local);
+      if (kIsWeb || attachment.guid == null || attachment.guid!.startsWith('temp')) return Future.value(content);
+    }
     if (attachment.guid == null || attachment.guid!.startsWith("temp")) return Future.value(null);
 
     final completer = Completer<PlatformFile?>();
@@ -372,9 +397,15 @@ class AttachmentsService extends GetxService {
       if (!completer.isCompleted) completer.complete(file);
     }
 
-    final controller = AttachmentDownloader.startDownload(
+    late final AttachmentDownloadController controller;
+    controller = AttachmentDownloader.startDownload(
       attachment,
-      onComplete: (PlatformFile? file) => finish(file),
+      isExplicitDownload: true,
+      suppressAutoSave: true,
+      onComplete: (PlatformFile file) {
+        _adoptDownload(controller, attachment, file);
+        finish(file);
+      },
       onError: () => finish(null),
     );
 
@@ -576,25 +607,93 @@ class AttachmentsService extends GetxService {
         attachment,
         onComplete: (file) {
           _upgradingAttachmentGuids.remove(guid);
-          final message = attachment.message.target;
-          final chatGuid = message?.chat.target?.guid;
-          final messageGuid = message?.guid;
-          if (chatGuid != null && messageGuid != null) {
-            final state = maybeFindMessagesSvc(chatGuid)?.getAttachmentState(messageGuid, guid);
-            if (state == null) return;
-            // The on-screen Attachment is a different instance from this DB copy; without the cleared
-            // `_lowRes` flag it would keep resolving the low-res preview path.
-            state.attachment
-              ..metadata = attachment.metadata
-              ..exif = attachment.exif
-              ..width = attachment.width
-              ..height = attachment.height;
-            state.updateResolvedFileInternal(file);
-          }
+          _publishDownload(attachment, file);
         },
         onError: () => _upgradingAttachmentGuids.remove(guid),
       );
     }
+  }
+
+  void _copyDownloadedProperties(Attachment downloaded, Attachment target) {
+    if (identical(downloaded, target)) return;
+    target
+      ..metadata = downloaded.metadata
+      ..exif = downloaded.exif
+      ..width = downloaded.width
+      ..height = downloaded.height;
+  }
+
+  void _publishDownload(Attachment downloaded, PlatformFile file) {
+    final message = downloaded.message.target;
+    final chatGuid = message?.chat.target?.guid;
+    final messageGuid = message?.guid;
+    final guid = downloaded.guid;
+    if (chatGuid == null || messageGuid == null || guid == null) return;
+    final state = maybeFindMessagesSvc(chatGuid)?.getAttachmentState(messageGuid, guid);
+    if (state == null) return;
+    _copyDownloadedProperties(downloaded, state.attachment);
+    state.updateResolvedFileInternal(file);
+  }
+
+  PlatformFile? _localOriginal(Attachment attachment) {
+    if (kIsWeb || attachment.guid == null || attachment.guid!.startsWith('temp')) return null;
+    final original = File(attachment.path);
+    if (!original.existsSync()) return null;
+    return PlatformFile(name: attachment.transferName!, path: original.path, size: original.lengthSync());
+  }
+
+  void _adoptDownload(AttachmentDownloadController controller, Attachment caller, PlatformFile file) {
+    _copyDownloadedProperties(controller.current.attachment, caller);
+    _publishDownload(controller.current.attachment, file);
+  }
+
+  bool _syncLowResFlag(Attachment attachment) {
+    // The caller's on-screen instance can predate the resized download; the stored row is current.
+    final stored = Database.runInTransaction(TxMode.read, () {
+      final query = Database.attachments.query(Attachment_.guid.equals(attachment.guid!)).build();
+      try {
+        return query.findFirst();
+      } finally {
+        query.close();
+      }
+    });
+    if ((stored ?? attachment).metadata?['_lowRes'] != true) return false;
+    attachment.metadata = {...?attachment.metadata, '_lowRes': true};
+    return true;
+  }
+
+  /// Original file for an explicit export, downloading it if needed; falls back to [current] and throws on failure.
+  Future<PlatformFile?> resolveExplicitFile(Attachment attachment, {PlatformFile? current, bool forSave = false}) async {
+    final done = Completer<PlatformFile>();
+    final content = getContent(
+      attachment,
+      autoDownload: true,
+      isExplicitDownload: true,
+      suppressAutoSave: forSave,
+      onComplete: done.complete,
+    );
+    final AttachmentDownloadController controller;
+    if (content is AttachmentDownloadController) {
+      controller = content;
+    } else if (content is PlatformFile && !kIsWeb && attachment.guid != null && !attachment.guid!.startsWith('temp')) {
+      final local = _localOriginal(attachment);
+      if (local != null) return local;
+      controller = AttachmentDownloader.startDownload(
+        attachment,
+        isExplicitDownload: true,
+        suppressAutoSave: forSave,
+        onComplete: done.complete,
+      );
+    } else {
+      return current ?? (content is PlatformFile ? content : null);
+    }
+
+    controller.errorFuncs.add(() => done.completeError(controller.cancelled
+        ? AttachmentDownloadCancelled()
+        : Exception('Failed to download ${attachment.transferName ?? attachment.guid}')));
+    final file = await done.future;
+    _adoptDownload(controller, attachment, file);
+    return file;
   }
 
   Future<bool> prepareAttachmentReplacement(Attachment attachment, {required bool deleteOriginal}) async {
@@ -610,7 +709,6 @@ class AttachmentsService extends GetxService {
         for (final path in {attachment.path, ...convertedPaths})
           ...[_videoThumbnailPath(path), _unprobedVideoThumbnailPath(path)],
         if (deleteOriginal) attachment.path,
-        if (deleteOriginal) "${attachment.path}.part",
         for (final path in convertedPaths)
           if (path != attachment.path) path,
       };
@@ -660,6 +758,14 @@ class AttachmentsService extends GetxService {
     if (attachment.guid == null || attachment.guid!.startsWith('temp')) {
       return;
     }
+    final controller = AttachmentDownloader.startDownload(
+      attachment,
+      isExplicitDownload: true,
+      forceFresh: true,
+      deferred: true,
+      onComplete: onComplete,
+      onError: onError,
+    );
 
     // Clear in-memory payload so stale bytes are not treated as a completed file.
     attachment.bytes = null;
@@ -671,14 +777,14 @@ class AttachmentsService extends GetxService {
       Get.find<ConversationViewController>(tag: chatGuid).invalidateVideoPlayer(attachment.guid!);
     }
 
-    final updateAttachment = await prepareAttachmentReplacement(attachment, deleteOriginal: true);
-    if (updateAttachment) {
-      await attachment.saveAsync(null);
+    try {
+      final updateAttachment = await prepareAttachmentReplacement(attachment, deleteOriginal: true);
+      if (updateAttachment) await attachment.saveAsync(null);
+      controller.release();
+    } catch (e, s) {
+      await controller.fail('re-download preparation failed', error: e, trace: s);
+      rethrow;
     }
-
-    // Always clear any stale controller/queue entry so this redownload starts fresh.
-    AttachmentDownloader.clearControllerForGuid(attachment.guid!);
-    AttachmentDownloader.startDownload(attachment, onComplete: onComplete, onError: onError, forceFresh: true);
   }
 
   /// Returns the RAW (decode-native, unrotated) pixel size read straight from

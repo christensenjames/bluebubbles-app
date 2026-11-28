@@ -74,7 +74,6 @@ class _MediaGalleryCardState extends State<MediaGalleryCard> with AutomaticKeepA
 
     // If getContent returned a controller, listen to it
     if (content is AttachmentDownloadController) {
-      (content as AttachmentDownloadController).completeFuncs.add(onComplete);
       (content as AttachmentDownloadController).errorFuncs.add(() {
         if (mounted) {
           setState(() {});
@@ -118,7 +117,11 @@ class _MediaGalleryCardState extends State<MediaGalleryCard> with AutomaticKeepA
 
   void downloadAttachment() {
     setState(() {
-      content = AttachmentDownloader.startDownload(attachment, onComplete: onComplete);
+      content = AttachmentDownloader.startDownload(
+        attachment,
+        isExplicitDownload: true,
+        onComplete: onComplete,
+      );
       if (content is AttachmentDownloadController) {
         (content as AttachmentDownloadController).errorFuncs.add(() {
           if (mounted) {
