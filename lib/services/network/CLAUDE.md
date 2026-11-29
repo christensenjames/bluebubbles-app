@@ -23,8 +23,9 @@ sub-service instances. Each sub-service lives in `api/` and handles one domain a
 
 **Core utilities (on `HttpService` directly):**
 - `runApiGuarded()` — wraps every call; handles retries on 502, propagates errors
-- `ApiInterceptor` adds the auth GUID and custom headers
-  for `HttpSvc.origin` or `options.extra['serverProbe'] == true` (used by `ServerApi.ping(customUrl:)` for
+- `ApiInterceptor` adds the auth GUID and custom headers when `HttpSvc.isServerOrigin()` (the configured address,
+  always accepted because a request can be built for it just before the override is set, or the current
+  `originOverride`) or `options.extra['serverProbe'] == true` (used by `ServerApi.ping(customUrl:)` for
   server-reported LAN addresses), and strips them from other origins
 - `returnSuccessOrError(response)` — validates status code
 - `dio`, `origin`, `apiRoot`, `apiRootV2`, `headers`, `originOverride` — request infrastructure

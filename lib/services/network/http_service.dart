@@ -54,13 +54,20 @@ class HttpService implements BaseApi {
   late GenmojiApi genmoji;
   late StickerApi sticker;
 
+  String get _remoteOrigin {
+    final uri = Uri.parse(SettingsSvc.settings.serverAddress.value);
+    return uri.hasScheme ? uri.origin : '';
+  }
+
   /// Get the URL origin from the current server address
   @override
-  String get origin =>
-      originOverride ??
-      (Uri.parse(SettingsSvc.settings.serverAddress.value).hasScheme
-          ? Uri.parse(SettingsSvc.settings.serverAddress.value).origin
-          : '');
+  String get origin => originOverride ?? _remoteOrigin;
+
+  /// Whether [requestOrigin] is the configured address or the current [originOverride]. The configured address is
+  /// always accepted because a request can be built for it just before the override is set.
+  bool isServerOrigin(String requestOrigin) =>
+      requestOrigin.isNotEmpty && (requestOrigin == _remoteOrigin || requestOrigin == originOverride);
+
   @override
   String get apiRoot => "$origin/api/v1";
   @override
@@ -257,8 +264,8 @@ class HttpService implements BaseApi {
 class ApiInterceptor extends Interceptor {
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    final serverOrigin = HttpSvc.origin;
-    if (options.extra['serverProbe'] == true || (serverOrigin.isNotEmpty && options.uri.origin == serverOrigin)) {
+    final uri = options.uri;
+    if (options.extra['serverProbe'] == true || HttpSvc.isServerOrigin(uri.hasScheme ? uri.origin : '')) {
       options.headers.addAll(HttpSvc.headers);
       options.queryParameters['guid'] = SettingsSvc.settings.guidAuthKey.value;
     } else {
