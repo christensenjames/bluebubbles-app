@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 — Linux video playback
+
+- **Linux:** videos play again instead of crashing the app (hardware video rendering restored on Flutter 3.50).
+
 ## 2026-11-28 — Sync test coverage
 
 - **Dev:** added tests for sync snapshot deduplication, ROWID bounds, and message merge behavior.
