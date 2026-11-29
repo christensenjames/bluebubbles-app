@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 — Sync failures after network changes
+
+- **Sync:** fixed the recurring "Sync failed" toast when the LAN address changed while a sync request was starting.
+
 ## 2026-11-28 — Sync test coverage
 
 - **Dev:** added tests for sync snapshot deduplication, ROWID bounds, and message merge behavior.

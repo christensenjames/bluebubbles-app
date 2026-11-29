@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/helpers/network/network_error_handler.dart';
+import 'package:bluebubbles/services/backend/settings/settings_service.dart';
 import 'package:bluebubbles/services/network/http_service.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:dio/dio.dart';
@@ -97,6 +98,70 @@ void main() {
     final response = await handler.resolved();
     expect(response.data['error']['message'], 'https://x.example/?guid=***');
     expect(handleSendError(response, Message()).errorMessage, contains('guid=***'));
+  });
+
+  group('server auth on requests', () {
+    const remote = 'https://remote.example';
+    const lan = 'http://192.168.0.105:1234';
+
+    setUp(() {
+      GetIt.I.registerSingleton<SettingsService>(
+        SettingsService()
+          ..settings = (Settings()
+            ..serverAddress.value = remote
+            ..guidAuthKey.value = 'pw'),
+      );
+      GetIt.I.registerSingleton<HttpService>(HttpService());
+    });
+
+    tearDown(() {
+      GetIt.I.unregister<HttpService>();
+      GetIt.I.unregister<SettingsService>();
+    });
+
+    Map<String, dynamic> interceptedQuery(String url, {Map<String, dynamic>? query}) {
+      final options = RequestOptions(path: url, queryParameters: query);
+      ApiInterceptor().onRequest(options, RequestInterceptorHandler());
+      return options.queryParameters;
+    }
+
+    test('keeps the password on a remote request when the LAN address lands after it was built', () {
+      final url = '${HttpSvc.apiRoot}/message/query';
+      HttpSvc.originOverride = lan;
+
+      expect(interceptedQuery(url)['guid'], 'pw');
+    });
+
+    test('drops the password for a LAN address once the override is cleared', () {
+      HttpSvc.originOverride = lan;
+      final url = '${HttpSvc.apiRoot}/message/query';
+      HttpSvc.originOverride = null;
+
+      expect(interceptedQuery(url), isNot(contains('guid')));
+    });
+
+    test('sends the password only to the new address after a server switch', () {
+      HttpSvc.originOverride = lan;
+      HttpSvc.originOverride = null;
+      SettingsSvc.settings.serverAddress.value = 'https://new.example';
+
+      expect(interceptedQuery('$remote/api/v1/ping'), isNot(contains('guid')));
+      expect(interceptedQuery('$lan/api/v1/ping'), isNot(contains('guid')));
+      expect(interceptedQuery('https://new.example/api/v1/ping')['guid'], 'pw');
+    });
+
+    test('never sends the password to an empty origin or a relative URL', () {
+      SettingsSvc.settings.serverAddress.value = '';
+
+      expect(HttpSvc.isServerOrigin(''), isFalse);
+      expect(interceptedQuery('/api/v1/ping'), isNot(contains('guid')));
+    });
+
+    test('strips the password from third-party requests', () {
+      HttpSvc.originOverride = lan;
+
+      expect(interceptedQuery('https://evil.example/file', query: {'guid': 'pw'}), isNot(contains('guid')));
+    });
   });
 }
 
