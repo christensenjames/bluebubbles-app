@@ -2,11 +2,11 @@
 
 ## 2026-11-29 — Sync failures after network changes
 
-- **Sync:** fixed the recurring "Sync failed" toast when the LAN address changed while a sync request was starting.
+- **Sync:** requests built for the configured server address keep the password even when the LAN override is set before they go out. Before, `ApiInterceptor` compared each request against `HttpSvc.origin` at send time, so the sync's first `message/query` lost its `guid` and the server answered 401 "Missing server password!" (about 25 times since 11-24). Only the configured address and the current override are trusted. This is the likely cause of the "Sync failed. Check your connection." toast on the Pixel, not a proven one, because the release app's logs can't be read over adb.
 
 ## 2026-11-29 — Linux video playback
 
-- **Linux:** videos play again instead of crashing the app (hardware video rendering restored on Flutter 3.50).
+- **Linux:** videos play again instead of crashing the app. `media_kit_video` 2.0.1 found no current EGL context under Flutter 3.50, fell back to software rendering, and mpv 0.41 aborted in `mp_image_crop`. `media_kit_video` is now pinned to the freeKC fork commit `5c533691f0` (media-kit PR #1466, not yet released); go back to pub.dev once a release includes it. The pin also changes the Android/macOS/iOS plugin code; checked on the Pixel 2026-11-29.
 
 ## 2026-11-28 — Sync test coverage
 
