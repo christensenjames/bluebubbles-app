@@ -65,6 +65,31 @@ static gboolean started_minimized(char** arguments) {
   return FALSE;
 }
 
+static void find_subsurface_renderer(GtkWidget* widget, gpointer found) {
+  if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), "FlViewRendererSubsurface") == 0) {
+    *static_cast<GtkWidget**>(found) = widget;
+  } else if (GTK_IS_CONTAINER(widget)) {
+    gtk_container_forall(GTK_CONTAINER(widget), find_subsurface_renderer, found);
+  }
+}
+
+// Flutter 3.50's Wayland subsurface keeps its creation-time buffer scale; rebuild it at the new one.
+static void view_scale_changed_cb(GObject* view, GParamSpec* pspec, gpointer user_data) {
+  (void)pspec;
+  (void)user_data;
+  GtkWidget* renderer = nullptr;
+  find_subsurface_renderer(GTK_WIDGET(view), &renderer);
+  if (renderer == nullptr || !gtk_widget_get_realized(renderer)) return;
+  const GSignalMatchType match = static_cast<GSignalMatchType>(G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA);
+  const guint realize = g_signal_lookup("realize", GTK_TYPE_WIDGET);
+  const gboolean mapped = gtk_widget_get_mapped(renderer);
+  g_signal_handlers_block_matched(renderer, match, realize, 0, nullptr, nullptr, view);
+  gtk_widget_unrealize(renderer);
+  gtk_widget_realize(renderer);
+  g_signal_handlers_unblock_matched(renderer, match, realize, 0, nullptr, nullptr, view);
+  if (mapped) gtk_widget_map(renderer);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -118,21 +143,13 @@ static void my_application_activate(GApplication* application) {
   fl_dart_project_set_ui_thread_policy(project, FL_UI_THREAD_POLICY_RUN_ON_SEPARATE_THREAD);
 
   FlView* view = fl_view_new(project);
+  g_signal_connect(view, "notify::scale-factor", G_CALLBACK(view_scale_changed_cb), nullptr);
 
   // Fallback for the brief moment before Flutter's first frame: clear the
   // FlView to the splash background color instead of the default black, so any
   // sliver visible around the splash overlay matches rather than flashing.
-  GdkRGBA view_bg;
-  view_bg.alpha = 1.0;
-  if (splash_is_dark_mode()) {
-    view_bg.red = 28.0 / 255.0;
-    view_bg.green = 28.0 / 255.0;
-    view_bg.blue = 30.0 / 255.0;
-  } else {
-    view_bg.red = 1.0;
-    view_bg.green = 1.0;
-    view_bg.blue = 1.0;
-  }
+  const GdkRGBA view_bg = splash_is_dark_mode() ? GdkRGBA{28.0 / 255.0, 28.0 / 255.0, 30.0 / 255.0, 1.0}
+                                                : GdkRGBA{1.0, 1.0, 1.0, 1.0};
   fl_view_set_background_color(view, &view_bg);
 
   gtk_widget_show(GTK_WIDGET(view));

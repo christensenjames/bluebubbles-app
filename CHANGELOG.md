@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 — Linux window drawn at the wrong scale
+
+- **Linux:** the window no longer draws its UI at double size, cropped, on a Wayland output whose scale differs from the one the window was created at (seen on fedora's 125% Sunshine virtual display next to 100% monitors). Flutter 3.50's Wayland subsurface renderer keeps its creation-time buffer scale (flutter/flutter#196476, open); the runner now rebuilds that subsurface when the view's scale changes. Remove the workaround once the engine fix ships.
+
 ## 2026-11-29 — Sync failures after network changes
 
 - **Sync:** requests built for the configured server address keep the password even when the LAN override is set before they go out. Before, `ApiInterceptor` compared each request against `HttpSvc.origin` at send time, so the sync's first `message/query` lost its `guid` and the server answered 401 "Missing server password!" (about 25 times since 11-24). Only the configured address and the current override are trusted. This is the likely cause of the "Sync failed. Check your connection." toast on the Pixel, not a proven one, because the release app's logs can't be read over adb.
