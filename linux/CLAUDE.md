@@ -1,6 +1,6 @@
 # linux/ — Linux Native (Minimal Custom Code)
 
-C++ code: `main.cc` + `my_application.cc/h` — standard GTK-based Flutter app wrapper. `splash_screen.cc/h` — native splash screen shown before the Flutter engine attaches.
+C++ code: `main.cc` + `my_application.cc/h` — standard GTK-based Flutter app wrapper, plus a workaround that rebuilds Flutter 3.50's Wayland subsurface on a scale change (flutter/flutter#196476; remove once the engine fix ships). `splash_screen.cc/h` — native splash screen shown before the Flutter engine attaches.
 
 ## Distribution Packages (project root)
 - `flatpak/` — Flatpak package (`app.bluebubbles.BlueBubbles`)
