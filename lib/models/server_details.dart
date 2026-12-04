@@ -167,8 +167,9 @@ class ServerDetails {
   /// 1.x hit (the scan callback's argument order), sending unscanned instead, but 14 to 26 are untested
   bool get supportsLinkScan => isV2Server || !isMinSonoma;
 
-  /// Send emoji tapbacks (`reaction: "emoji"`): a v2 server on macOS Sequoia (15.0) or newer.
-  bool get supportsEmojiTapbacks => isV2Server && isMinSequoia;
+  /// Send emoji tapbacks (`reaction: "emoji"`) on macOS Sequoia (15.0) or newer: a v2 server, or James's 1.x fork
+  /// server through the Private API (it reads `reactionEmoji`). A stock 1.x server rejects the request.
+  bool get supportsEmojiTapbacks => (isV2Server || privateApiEnabled == true) && isMinSequoia;
 
   /// Browse the Mac's sticker library and add to it (`/api/v2/sticker`): a v2 server. Adding needs the Private API.
   bool get supportsStickers => isV2Server;

@@ -1694,7 +1694,9 @@ class OutgoingMessageHandler {
     }
     if (!ReactionTypes.isEmojiTapback(type)) return null;
     if (isNullOrEmpty(m.associatedMessageEmoji)) return "This emoji tapback has no emoji";
-    if (!SettingsSvc.serverDetails.supportsEmojiTapbacks) return "Emoji tapbacks need a v2 server on macOS 15 or newer";
+    if (!SettingsSvc.serverDetails.supportsEmojiTapbacks) {
+      return "Emoji tapbacks need macOS 15 or newer and a v2 server or the Private API";
+    }
     return null;
   }
 }

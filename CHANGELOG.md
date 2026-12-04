@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 — Emoji tapback picker on the fork server
+
+- **Tapbacks:** the emoji tapback picker, emoji quick tapbacks and emoji notification actions are back on the fork's 1.x server (1.9.11 with the Private API on macOS 15 or newer). The upstream v2.1.6 merge gated them on a v2 server, which hid them even though the fork server sends emoji tapbacks through `reactionEmoji`. A stock 1.x server with the Private API now also shows the picker and rejects the send.
+
 ## 2026-11-29 — Linux window drawn at the wrong scale
 
 - **Linux:** the window no longer draws its UI at double size, cropped, on a Wayland output whose scale differs from the one the window was created at (seen on fedora's 125% Sunshine virtual display next to 100% monitors). Flutter 3.50's Wayland subsurface renderer keeps its creation-time buffer scale (flutter/flutter#196476, open); the runner now rebuilds that subsurface when the view's scale changes. Remove the workaround once the engine fix ships.
