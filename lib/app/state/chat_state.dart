@@ -66,6 +66,10 @@ class ChatState {
 
   /// A covered conversation view doesn't count as being looked at
   final RxBool isCovered = false.obs;
+
+  /// Someone in the chat is typing. Mirrors [ConversationViewController.showTypingIndicator] for the chat list, so
+  /// list rows don't create a conversation controller just to watch it.
+  final RxBool isTyping = false.obs;
   ConversationViewController? controller;
 
   // If true, attachment widgets should be hidden. There is no "fake" attachment
@@ -555,6 +559,10 @@ class ChatState {
 
   void updateCoveredInternal(bool value) {
     if (isCovered.value != value) isCovered.value = value;
+  }
+
+  void updateTypingInternal(bool value) {
+    if (isTyping.value != value) isTyping.value = value;
   }
 
   void updateActiveAndAliveInternal(bool value) {

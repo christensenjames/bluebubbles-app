@@ -212,6 +212,7 @@ class ConversationViewController extends StatefulController with GetTickerProvid
     _typingTimer?.cancel();
     _typingTimer = display ? Timer(const Duration(seconds: 60), () => setTypingIndicator(false)) : null;
     messageListGate.run(() => showTypingIndicator.value = display);
+    ChatsSvc.getChatState(chat.guid)?.updateTypingInternal(display);
   }
 
   @override
@@ -273,6 +274,7 @@ class ConversationViewController extends StatefulController with GetTickerProvid
   void onClose() {
     _keyboardSub?.cancel();
     _typingTimer?.cancel();
+    if (tag == chat.guid) ChatsSvc.getChatState(chat.guid)?.updateTypingInternal(false);
     _newMessageSub?.cancel();
     _scrollDownDebounce?.cancel();
     messageListGate.dispose();

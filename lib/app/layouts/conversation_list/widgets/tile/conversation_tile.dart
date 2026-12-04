@@ -453,7 +453,7 @@ class ChatLeadingState extends State<ChatLeading> with ThemeHelpers {
       children: [
         if (widget.unreadIcon != null && iOS) widget.unreadIcon!,
         Obx(() {
-          final showTypingIndicator = cvc(widget.controller.chat).showTypingIndicator.value;
+          final showTypingIndicator = widget.controller.chatState.isTyping.value;
           double height = Theme.of(context).textTheme.labelLarge!.fontSize! * 1.25;
           return Stack(
             clipBehavior: Clip.none,
