@@ -3,6 +3,8 @@
 ## 2026-12-03 — Conversation list scrolling
 
 - **Material list:** the Start chat button no longer rebuilds on every frame while the list scrolls. Since 2026-11-28 it rebuilt on each scroll-metrics change, and a lazily built list reports one nearly every frame; it now rebuilds only when the list crosses the near-top line that shows or hides the scroll-to-top arrow, including when a shrinking list clamps the offset. On the Pixel, frames held for two refreshes during a simulated scroll dropped from 302 to 260 of about 1,500.
+- **Chat list rows:** rows read the typing dots from the chat's list state instead of creating a full chat-screen controller (composer, keyboard and scroll listeners) for every chat that scrolled into view. The main chat screen clears the dots when it closes.
+- **Chat list stutter (investigation, not fixed):** on the Pixel, replacing every row with a plain stand-in cut frames held for two refreshes from 15-18% to 4-5%, so the cost is in the rows. Removing avatars closed about a third to half of that gap; removing the drag/tap/accessibility wrappers or the avatar's tap layer made no measurable difference. Ruled out earlier: KDE Connect's accessibility service, contact photo decoding, and per-row chat controllers (the typing change above measured within noise).
 
 ## 2026-12-03 — Emoji tapback picker on the fork server
 

@@ -9,6 +9,7 @@
 ## Lifecycle
 `TypingIndicator` appears at the bottom of the message list when `ConversationViewController.showTypingIndicator` is true.
 `ActionHandler` sets it through `ConversationViewController.setTypingIndicator` on each `typing-indicator` socket event. A show auto-hides after 60 s (a lost stop event), and a new incoming message in the chat hides it.
+`setTypingIndicator` also mirrors the flag onto `ChatState.isTyping` (via `ChatsSvc.setTyping`), which the chat-list and pinned tiles read so they never create a controller per row. The main controller (tag == chat guid) clears it on close.
 
 ## Animation
 Uses a staggered `AnimationController` to bounce each of the three dots at offset intervals. Auto-disposes when hidden.
