@@ -1121,6 +1121,9 @@ class ChatsService {
     activeChat?.updateAliveInternal(true);
   }
 
+  /// Show or hide the typing indicator on a chat's list tile
+  void setTyping(String guid, bool value) => getChatState(guid)?.updateTypingInternal(value);
+
   /// Check if a chat is currently active (both active and alive)
   bool isChatActive(String guid) {
     final state = getChatState(guid);
