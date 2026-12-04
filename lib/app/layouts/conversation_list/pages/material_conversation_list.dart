@@ -107,8 +107,9 @@ class _MaterialConversationListState extends State<MaterialConversationList> {
                   onNotification: (notif) {
                     if (notif is ScrollStartNotification) {
                       controller.materialScrollStartPosition = controller.materialScrollController.offset;
-                    } else if (notif is ScrollMetricsNotification) {
-                      controller.updateMaterialFAB();
+                    } else if (notif case ScrollUpdateNotification(depth: 0) || ScrollMetricsNotification(depth: 0)) {
+                      // An offset clamped by a shrinking list changes metrics without a scroll update.
+                      controller.updateMaterialNearTop();
                     }
                     return true;
                   },

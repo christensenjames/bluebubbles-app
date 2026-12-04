@@ -45,6 +45,11 @@ class ConversationListController extends StatefulController {
   final RxBool hasSelection = false.obs;
   bool showMaterialFABText = true;
   double materialScrollStartPosition = 0;
+  // Set from scroll notifications rather than rebuilding the FAB on each, because a lazily built list reports new
+  // metrics nearly every frame while scrolling.
+  final RxBool materialNearTop = true.obs;
+
+  void updateMaterialNearTop() => materialNearTop.value = materialScrollController.offset <= 75;
 
   ConversationListController({required this.showArchivedChats, required this.showUnknownSenders, this.showSpam = false});
   /// This list's pin drag: one per list, so a list pushed over another (Archived, Unknown Senders) drags on its own.

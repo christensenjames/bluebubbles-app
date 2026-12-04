@@ -18,31 +18,20 @@ class ConversationListFAB extends CustomStateful<ConversationListController> {
 }
 
 class _ConversationListFABState extends CustomState<ConversationListFAB, void, ConversationListController> {
-  static const _nearTopOffset = 75.0;
-
   // Cache these values to prevent rebuild on every scroll event
   double _lastScrollOffset = 0;
   ScrollDirection _lastScrollDirection = ScrollDirection.idle;
-  late bool _nearTop;
 
   @override
   void initState() {
     super.initState();
 
-    final scroll = controller.materialScrollController;
-    _nearTop = !scroll.hasClients || scroll.offset <= _nearTopOffset;
     // Optimize scroll listener to reduce setState calls
-    scroll.addListener(_handleScroll);
+    controller.materialScrollController.addListener(_handleScroll);
   }
 
   void _handleScroll() {
     final offset = controller.materialScrollController.offset;
-    final nearTop = offset <= _nearTopOffset;
-    if (nearTop != _nearTop) {
-      setState(() {
-        _nearTop = nearTop;
-      });
-    }
     if (!material) return;
 
     final direction = controller.materialScrollController.position.userScrollDirection;
@@ -79,9 +68,6 @@ class _ConversationListFABState extends CustomState<ConversationListFAB, void, C
 
   @override
   Widget build(BuildContext context) {
-    final scroll = controller.materialScrollController;
-    _nearTop = !scroll.hasClients || scroll.offset <= _nearTopOffset;
-
     // Extract iOS/Samsung widget to prevent rebuild on Material changes
     final iosAndSamsungWidget = _IOSAndSamsungFAB(
       controller: controller,
@@ -92,11 +78,12 @@ class _ConversationListFABState extends CustomState<ConversationListFAB, void, C
       iOSSkin: iosAndSamsungWidget,
       materialSkin: Obx(() {
         NavigationSvc.leftPaneNarrow.value;
+        final nearTop = controller.materialNearTop.value;
         final avatarOnly = NavigationSvc.isAvatarOnly(context);
         return _MaterialFAB(
           controller: controller,
-          nearTop: _nearTop,
-          showText: !avatarOnly && (controller.showMaterialFABText || _nearTop),
+          nearTop: nearTop,
+          showText: !avatarOnly && (controller.showMaterialFABText || nearTop),
           onScrollToTop: () async {
             await controller.scrollToTop(controller.materialScrollController);
             if (!mounted) return;

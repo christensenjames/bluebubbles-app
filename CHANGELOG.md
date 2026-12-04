@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-03 — Conversation list scrolling
+
+- **Material list:** the Start chat button no longer rebuilds on every frame while the list scrolls. Since 2026-11-28 it rebuilt on each scroll-metrics change, and a lazily built list reports one nearly every frame; it now rebuilds only when the list crosses the near-top line that shows or hides the scroll-to-top arrow, including when a shrinking list clamps the offset. On the Pixel, frames held for two refreshes during a simulated scroll dropped from 302 to 260 of about 1,500.
+
 ## 2026-12-03 — Emoji tapback picker on the fork server
 
 - **Tapbacks:** the emoji tapback picker, emoji quick tapbacks and emoji notification actions are back on the fork's 1.x server (1.9.11 with the Private API on macOS 15 or newer). The upstream v2.1.6 merge gated them on a v2 server, which hid them even though the fork server sends emoji tapbacks through `reactionEmoji`. A stock 1.x server with the Private API now also shows the picker and rejects the send.
