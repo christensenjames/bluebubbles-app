@@ -354,10 +354,10 @@ class IncomingMessageHandler {
       tag: _tag,
     );
 
-    // 1. Deduplication — skip real GUIDs we have already fully handled, unless this is a fuller copy of one saved
-    //    from a push.
+    // 1. Deduplication — skip processed real GUIDs unless reconciling a temp row or replacing a push copy.
+    final existsByTempGuid = tempGuid != null ? Message.findOne(guid: tempGuid) : null;
     final replacesPushCopy = payload.source != MessageSource.methodChannel && _pushCopies.contains(m.guid);
-    if (m.guid != null && _hasProcessed(m.guid!) && !replacesPushCopy) {
+    if (m.guid != null && _hasProcessed(m.guid!) && existsByTempGuid == null && !replacesPushCopy) {
       Logger.debug('[new-message] skipping already-processed ${m.guid}', tag: _tag);
       return;
     }
@@ -366,9 +366,7 @@ class IncomingMessageHandler {
     //    saved it before the socket event arrived, or a duplicate delivery),
     //    redirect to the updated-message pipeline for a clean GUID swap or
     //    field refresh.
-    final existsByTempGuid = tempGuid != null ? Message.findOne(guid: tempGuid) : null;
-    final existsByRealGuid = m.guid != null ? Message.findOne(guid: m.guid) : null;
-    if (existsByTempGuid != null || existsByRealGuid != null) {
+    if (existsByTempGuid != null || (m.guid != null && Message.findOne(guid: m.guid) != null)) {
       Logger.debug('[new-message] ${m.guid} already in DB — routing to updated-message pipeline', tag: _tag);
       await _processUpdatedMessage(payload.copyWith(type: MessageEventType.updatedMessage));
       if (!isIsolate && Get.isRegistered<MessagesService>(tag: payload.chat.guid)) {

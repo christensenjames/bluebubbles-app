@@ -4,7 +4,9 @@ import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/env.dart';
 import 'package:bluebubbles/services/backend/incoming_message_handler.dart';
+import 'package:bluebubbles/services/backend/outgoing_message_handler.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 
 import '../../helpers/test_database.dart';
 
@@ -100,6 +102,47 @@ void main() {
     expect(saves, 1);
     expect(hydrations, 2);
     expect(Database.messages.count(), 1);
+  });
+
+  test('a late socket echo reconciles a persisted temp row after the real row is saved', () async {
+    const tempGuid = 'temp-pending';
+    final incoming = payload('real');
+    Database.messages.put(Message(guid: tempGuid, isFromMe: true));
+    final tracker = Completer<void>();
+    final outgoing = OutgoingMessageHandler();
+    GetIt.I.registerSingleton<OutgoingMessageHandler>(outgoing, dispose: (service) => service.dispose());
+    addTearDown(() => GetIt.I.unregister<OutgoingMessageHandler>());
+    outgoing.registerSendProgressTracker(tempGuid, incoming.chat, tracker);
+
+    var hydrations = 0;
+    final handler = IncomingMessageHandler.forTest(
+      hydrateChat: (chat, message) async {
+        hydrations++;
+        return chat;
+      },
+      saveMessage: (chat, message, attachments) async {
+        Database.messages.put(message);
+        return message;
+      },
+    );
+    addTearDown(handler.dispose);
+
+    await handler.handle(incoming);
+    final realId = Message.findOne(guid: 'real')?.id;
+    expect(realId, isNotNull);
+    expect(Message.findOne(guid: tempGuid), isNotNull);
+    expect(tracker.isCompleted, isFalse);
+
+    final lateEcho = payload('real').copyWith(tempGuid: tempGuid);
+    await handler.handle(lateEcho);
+    expect(tracker.isCompleted, isTrue);
+    await tracker.future;
+    expect(Message.findOne(guid: tempGuid), isNull);
+    expect(Message.findOne(guid: 'real')?.id, realId);
+    expect(hydrations, 2);
+
+    await handler.handle(lateEcho);
+    expect(hydrations, 2);
   });
 
   test('dedupe remembers the latest 100 GUIDs and evicts the oldest', () async {

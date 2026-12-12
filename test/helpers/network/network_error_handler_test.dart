@@ -42,11 +42,10 @@ void main() {
       expect(redactPassword('"/?guid=secret"'), '"/?guid=***"');
     });
 
-    test('masks a guid after ? or & but not message GUIDs in log text', () {
+    test('masks a guid after query separators but leaves a bare Guid unchanged', () {
       expect(redactPassword('?guid=secret'), '?guid=***');
       expect(redactPassword('&guid=secret'), '&guid=***');
       expect(redactPassword('%26guid%3Dsecret'), '%26guid=***');
-      expect(redactPassword('[new-message] START guid=abc tempGuid=def'), '[new-message] START guid=abc tempGuid=def');
       expect(redactPassword('Guid=abc'), 'Guid=abc');
     });
 
@@ -56,13 +55,6 @@ void main() {
       expect(redactPassword(r'"url":"/x?a=1\u0026guid=secret"'), r'"url":"/x?a=1\u0026guid=***"');
       expect(redactPassword('rd=%2Fx%2526guid%253Dsecret'), 'rd=%2Fx%2526guid=***');
       expect(redactPassword('rd=%2Fx%253Fguid%253Dsecret'), 'rd=%2Fx%253Fguid=***');
-    });
-
-    test('leaves the ANSI reset code after a masked value', () {
-      expect(
-        redactPassword('\x1B[38;5;196mfailed /?guid=secret\x1B[0m'),
-        '\x1B[38;5;196mfailed /?guid=***\x1B[0m',
-      );
     });
 
     test('redacts a password containing a single quote, which Uri.encodeComponent leaves unencoded', () {

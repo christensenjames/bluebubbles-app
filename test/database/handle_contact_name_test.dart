@@ -39,8 +39,8 @@ void main() {
     }
 
     final storedHandle = Database.handles.get(handle.id!)!;
+    expect(storedHandle.contactsV2.map((contact) => contact.nativeContactId), unorderedEquals(['server', 'native']));
     storedHandle.contactsV2.sort((a, b) => (a.isNative ? 1 : 0).compareTo(b.isNative ? 1 : 0));
-    expect(storedHandle.contactsV2.map((contact) => contact.nativeContactId), ['server', 'native']);
     expect(storedHandle.displayName, 'Native Person');
     expect(storedHandle.reactionDisplayName, 'Native');
     expect(storedHandle.initials, 'NP');
