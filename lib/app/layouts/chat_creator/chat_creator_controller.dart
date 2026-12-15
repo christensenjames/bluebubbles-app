@@ -676,8 +676,11 @@ class ChatCreatorController extends StatefulController {
     // Capture the message above so the old composer cannot save it again as a draft during navigation.
     activeCVC.textController.clear();
     activeCVC.pickedAttachments.clear();
-    await ChatsSvc.setChatTextFieldText(chat, '');
-    await ChatsSvc.setChatTextFieldAttachments(chat, []);
+    // Opening a chat without sending must keep its draft, which now also lives on the user's other devices
+    if (hasContent) {
+      await ChatsSvc.setChatTextFieldText(chat, '');
+      await ChatsSvc.setChatTextFieldAttachments(chat, []);
+    }
 
     FocusManager.instance.primaryFocus?.unfocus();
 
