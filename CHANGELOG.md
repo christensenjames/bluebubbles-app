@@ -6,6 +6,7 @@
 - **Conflicts:** the last draft the server accepts wins. A draft arriving from another device never replaces text you are typing in an open chat. Drafts written before this update are uploaded on first connect when the server has none for that chat, and otherwise replaced by the server's copy; switching servers uploads local drafts instead of clearing them.
 - **Privacy:** draft text is stored on the Mac mini and reaches the Pixel through Firebase Cloud Messaging, as message text already does. Drafts over about 3,000 characters skip FCM and arrive when the app next connects.
 - **Installed** on the Pixel (release `prod` build) and the fedora dev app (previous build in `~/.local/lib/bluebubbles-dev.prev-20261215`, database copy in `~/.local/share/bluebubbles/objectbox.bak-20261215`). Both pulled drafts on first connect, and one existing draft was uploaded because the server had none for that chat. matebook is pending: it was offline.
+- **Checked by James on 2026-12-15:** a draft typed on the Pixel appeared on fedora (chat list and composer), an edit on fedora reached the Pixel, sending cleared it on both, and a draft typed on fedora was already there when the backgrounded Pixel app was opened.
 
 ## 2026-12-03 — Conversation list scrolling
 
