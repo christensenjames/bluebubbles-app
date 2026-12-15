@@ -5,6 +5,7 @@
 - **Drafts:** a chat's unsent text, with its mentions and formatting, now follows you between the Pixel and the desktop apps. It reaches the other devices about a second after you stop typing, and sending the message clears it everywhere. Attachments stay on the device that picked them. This needs the fork server's draft store (`feat/draft-sync`, deployed to the Mac mini 2026-12-15); with a server that lacks it, drafts stay local as before.
 - **Conflicts:** the last draft the server accepts wins. A draft arriving from another device never replaces text you are typing in an open chat. Drafts written before this update are uploaded on first connect when the server has none for that chat, and otherwise replaced by the server's copy; switching servers uploads local drafts instead of clearing them.
 - **Privacy:** draft text is stored on the Mac mini and reaches the Pixel through Firebase Cloud Messaging, as message text already does. Drafts over about 3,000 characters skip FCM and arrive when the app next connects.
+- **Installed** on the Pixel (release `prod` build) and the fedora dev app (previous build in `~/.local/lib/bluebubbles-dev.prev-20261215`, database copy in `~/.local/share/bluebubbles/objectbox.bak-20261215`). Both pulled drafts on first connect, and one existing draft was uploaded because the server had none for that chat. matebook is pending: it was offline.
 
 ## 2026-12-03 — Conversation list scrolling
 
