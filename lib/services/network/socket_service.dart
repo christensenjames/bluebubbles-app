@@ -378,6 +378,8 @@ class SocketService {
           (data) => MessageHandlerSvc.handleEvent("chat-read-status-changed", data, 'DartSocket')),
       s.on("chat-spam-verdict-changed",
           (data) => MessageHandlerSvc.handleEvent("chat-spam-verdict-changed", data, 'DartSocket')),
+      s.on("chat-draft-updated",
+          (data) => MessageHandlerSvc.handleEvent("chat-draft-updated", data, 'DartSocket')),
       s.on("imessage-aliases-removed",
           (data) => MessageHandlerSvc.handleEvent("imessage-aliases-removed", data, 'DartSocket')),
       // Live Find My updates. Re-broadcast through the event dispatcher rather than

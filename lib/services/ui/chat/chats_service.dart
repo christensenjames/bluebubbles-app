@@ -15,6 +15,7 @@ import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/backend/interfaces/chat_interface.dart';
 import 'package:bluebubbles/services/backend/interfaces/prefs_interface.dart';
 import 'package:bluebubbles/services/backend/notifications/desktop_notification.dart';
+import 'package:bluebubbles/services/ui/chat/draft_reconcile.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:collection/collection.dart';
@@ -1207,9 +1208,15 @@ class ChatsService {
         if (target == null || target.dateDeleted != null) continue;
         await addChat(target, immediate: true);
         // updateFromChat leaves drafts alone, so the merged draft must be pushed into the state.
-        chatStates[target.guid]
-          ?..updateTextFieldTextInternal(target.textFieldText)
-          ..updateTextFieldAttachmentsInternal(target.textFieldAttachments);
+        final state = chatStates[target.guid];
+        if (state != null) {
+          state.chat.textFieldText = target.textFieldText;
+          state.chat.textFieldRuns = target.textFieldRuns;
+          state.chat.textFieldPendingSync = target.textFieldPendingSync;
+          state.chat.textFieldSyncedAt = target.textFieldSyncedAt;
+          state.updateTextFieldTextInternal(target.textFieldText, target.textFieldRuns);
+          state.updateTextFieldAttachmentsInternal(target.textFieldAttachments);
+        }
       }
       _recalculateUnreadCount();
       EventDispatcherSvc.emit('custom-groups-updated', null);
@@ -1284,6 +1291,8 @@ class ChatsService {
     // The DB row's draft is cleared, but this object can be reused if the chat comes back
     chat.textFieldText = null;
     chat.textFieldRuns = null;
+    chat.textFieldPendingSync = false;
+    chat.textFieldSyncedAt = null;
     chat.textFieldAttachments = [];
     // Its transcript is gone, so what was kept for it goes too
     await _clearChatPrefs(chat.guid);
@@ -1766,28 +1775,314 @@ class ChatsService {
   /// again after only typing plain text reuses the JSON from last time instead of encoding it again.
   final _encodedDraftRuns = Expando<String>('encodedDraftRuns');
 
+  final _draftTimers = <String, Timer>{};
+  final _draftRetries = <String, Timer>{};
+  final _draftRetryAttempts = <String, int>{};
+  final _draftSaves = <String, ({Chat chat, Future<Chat> write})>{};
+  final _draftPushes = <String>{};
+  final _draftPushesReady = <String>{};
+  Set<String>? _draftsChangedDuringPull;
+  String? _draftPullServer;
+  String? _draftServer;
+  bool _draftSyncUnavailable = false;
+  final _deferredDraftEvents = <String, RemoteChatDraft>{};
+
   String? _encodeDraftRuns(List<Run> runs) {
     if (runs.isEmpty) return null;
     return _encodedDraftRuns[runs] ??= jsonEncode(runs.map((r) => r.toMap()).toList());
   }
 
-  /// Set chat text field text
-  /// ChatState is updated synchronously and is the source of truth for the UI.
-  /// The DB write is fire-and-forget so callers never need to await this.
+  Chat? _draftChat(String guid) => _draftSaves[guid]?.chat ?? findChatByGuid(guid) ?? Chat.findOne(guid: guid);
+
+  DraftContent _draftContent(Chat chat) {
+    final text = chat.textFieldText ?? '';
+    return text.isEmpty ? emptyDraft : (text: text, runs: chat.textFieldRuns);
+  }
+
+  DraftContent getChatDraft(Chat chat) => _draftContent(_draftChat(chat.guid) ?? chat);
+
   Future<void> setChatTextFieldText(Chat chat, String? value, {List<Run> runs = const []}) async {
-    final state = getChatState(chat.guid);
-    final encodedRuns = _encodeDraftRuns(runs);
+    final current = _draftChat(chat.guid) ?? chat;
+    final content = value == null || value.isEmpty ? emptyDraft : (text: value, runs: _encodeDraftRuns(runs));
+    if (_draftContent(current) == content) return;
 
-    if (state != null && state.textFieldText.value == value && state.textFieldRuns.value == encodedRuns) return;
+    final saved = _saveDraft(current, content, pending: true, syncedAt: _draftBaseline(current));
+    _cancelDraftRetry(chat.guid);
+    _draftTimers.remove(chat.guid)?.cancel();
+    _draftPushesReady.remove(chat.guid);
+    if (!_isDraftSyncUnavailable(SettingsSvc.settings.serverAddress.value)) {
+      _draftTimers[chat.guid] = Timer(const Duration(seconds: 1), () {
+        _draftTimers.remove(chat.guid);
+        unawaited(_pushDraft(chat.guid));
+      });
+    }
+    await saved;
+  }
 
-    // Update ChatState first — this is the source of truth for the text field UI.
-    state?.updateTextFieldTextInternal(value, encodedRuns);
+  int? _draftBaseline(Chat chat) =>
+      PrefsSvc.messaging.draftSyncServer == SettingsSvc.settings.serverAddress.value ? chat.textFieldSyncedAt : null;
 
-    // Persist to the chat model and DB asynchronously (fire-and-forget).
-    final chatToUpdate = state?.chat ?? chat;
-    chatToUpdate.textFieldText = value;
-    chatToUpdate.textFieldRuns = encodedRuns;
-    unawaited(chatToUpdate.saveAsync(updateTextFieldText: true));
+  Future<void> _saveDraft(Chat chat, DraftContent content, {required bool pending, required int? syncedAt}) async {
+    final guid = chat.guid;
+    _draftsChangedDuringPull?.add(guid);
+    chat.textFieldText = content.text.isEmpty ? null : content.text;
+    chat.textFieldRuns = content.runs;
+    chat.textFieldPendingSync = pending;
+    chat.textFieldSyncedAt = syncedAt;
+    getChatState(guid)?.updateTextFieldTextInternal(chat.textFieldText, content.runs);
+    final write = chat.saveAsync(updateTextFieldText: true);
+    _draftSaves[guid] = (chat: chat, write: write);
+    try {
+      await write;
+    } finally {
+      if (_draftSaves[guid]?.write == write) _draftSaves.remove(guid);
+    }
+  }
+
+  bool _isDraftSyncUnavailable(String server) {
+    if (_draftServer != server) {
+      _draftServer = server;
+      _draftSyncUnavailable = false;
+      _deferredDraftEvents.clear();
+      _cancelDraftRetries();
+    }
+    return _draftSyncUnavailable;
+  }
+
+  /// Whether the request is worth retrying: a 4xx answer will not change on its own.
+  bool _handleDraftRequestFailure(String server, Object error) {
+    if (server != SettingsSvc.settings.serverAddress.value) return false;
+    final status = httpStatusCodeOf(error);
+    if (status == 404) {
+      if (!_isDraftSyncUnavailable(server)) Logger.info('Draft sync unavailable', tag: 'DraftSync');
+      _draftSyncUnavailable = true;
+      _cancelDraftRetries();
+      return false;
+    }
+    Logger.warn('Draft sync request failed (${status ?? error.runtimeType})', tag: 'DraftSync');
+    return status == null || status >= 500;
+  }
+
+  bool get _draftSocketConnected =>
+      GetIt.I.isRegistered<SocketService>() && SocketSvc.state.value == SocketState.connected;
+
+  void _cancelDraftRetries() {
+    for (final timer in _draftRetries.values) {
+      timer.cancel();
+    }
+    _draftRetries.clear();
+    _draftRetryAttempts.clear();
+  }
+
+  void _cancelDraftRetry(String guid) {
+    _draftRetries.remove(guid)?.cancel();
+    _draftRetryAttempts.remove(guid);
+  }
+
+  void _retryDraftPush(String guid, String server) {
+    if (server != SettingsSvc.settings.serverAddress.value ||
+        _isDraftSyncUnavailable(server) ||
+        !_draftSocketConnected ||
+        _draftTimers.containsKey(guid) ||
+        _draftPushesReady.contains(guid) ||
+        _draftChat(guid)?.textFieldPendingSync != true) {
+      return;
+    }
+    const delays = [Duration(seconds: 5), Duration(seconds: 30), Duration(minutes: 2)];
+    final attempt = min(_draftRetryAttempts[guid] ?? 0, delays.length - 1);
+    _draftRetryAttempts[guid] = attempt + 1;
+    _draftRetries[guid] = Timer(delays[attempt], () {
+      _draftRetries.remove(guid);
+      if (_draftSocketConnected && server == SettingsSvc.settings.serverAddress.value) unawaited(_pushDraft(guid));
+    });
+  }
+
+  Future<void> _pushDraft(String guid, {bool bootstrap = false}) async {
+    final server = SettingsSvc.settings.serverAddress.value;
+    if (_isDraftSyncUnavailable(server) || _draftTimers.containsKey(guid) || server.isEmpty) return;
+    final baselineServer = PrefsSvc.messaging.draftSyncServer;
+    if (baselineServer != null && baselineServer != server) return;
+    _draftRetries.remove(guid)?.cancel();
+    if (!_draftPushes.add(guid)) {
+      _draftPushesReady.add(guid);
+      return;
+    }
+    try {
+      final origin = await PrefsSvc.messaging.getOrCreateDraftOrigin();
+      await _draftSaves[guid]?.write;
+      if (server != SettingsSvc.settings.serverAddress.value ||
+          _isDraftSyncUnavailable(server) ||
+          _draftTimers.containsKey(guid)) {
+        return;
+      }
+      final chat = _draftChat(guid);
+      if (chat == null || chat.dateDeleted != null || (!chat.textFieldPendingSync && !bootstrap)) return;
+      final content = _draftContent(chat);
+      if (!chat.textFieldPendingSync) {
+        await _saveDraft(chat, content, pending: true, syncedAt: null);
+        if (server != SettingsSvc.settings.serverAddress.value || _draftTimers.containsKey(guid)) return;
+      }
+      final response = await HttpSvc.chat.setDraft(guid, text: content.text, runs: content.runs, origin: origin);
+      if (server != SettingsSvc.settings.serverAddress.value) return;
+      _cancelDraftRetry(guid);
+      if (PrefsSvc.messaging.draftSyncServer == null) await PrefsSvc.messaging.setDraftSyncServer(server);
+      if (server != SettingsSvc.settings.serverAddress.value) return;
+      final receipt = RemoteChatDraft.fromMap((response.data['data'] as Map).cast());
+      final current = _draftChat(guid);
+      if (current != null && current.textFieldPendingSync && _draftContent(current) == content) {
+        await _saveDraft(current, content, pending: false, syncedAt: receipt.updatedAt);
+        if (server != SettingsSvc.settings.serverAddress.value) return;
+        final deferred = _deferredDraftEvents.remove(guid);
+        if (deferred != null && deferred.isNewerThan(receipt.updatedAt)) {
+          await _applyDraftEvent(deferred);
+        }
+      }
+    } catch (error) {
+      if (_handleDraftRequestFailure(server, error)) _retryDraftPush(guid, server);
+    } finally {
+      _draftPushes.remove(guid);
+      if (_draftPushesReady.remove(guid)) unawaited(_pushDraft(guid));
+    }
+  }
+
+  void _deferDraftEvent(RemoteChatDraft draft) {
+    if (draft.isNewerThan(_deferredDraftEvents[draft.chatGuid]?.updatedAt)) {
+      _deferredDraftEvents[draft.chatGuid] = draft;
+    }
+  }
+
+  Future<void> receiveRemoteDraft(Map<String, dynamic> data) async {
+    final draft = RemoteChatDraft.fromMap(data);
+    final server = SettingsSvc.settings.serverAddress.value;
+    if (_isDraftSyncUnavailable(server)) return;
+    if (draft.origin != null && draft.origin == await PrefsSvc.messaging.readDraftOrigin()) return;
+    if (server != SettingsSvc.settings.serverAddress.value) return;
+    final baselineServer = PrefsSvc.messaging.draftSyncServer;
+    if (baselineServer != null && baselineServer != server) {
+      _deferDraftEvent(draft);
+      await pullDrafts();
+      return;
+    }
+    if (baselineServer == null) await PrefsSvc.messaging.setDraftSyncServer(server);
+    if (server == SettingsSvc.settings.serverAddress.value) await _applyDraftEvent(draft);
+  }
+
+  Future<void> _applyDraftEvent(RemoteChatDraft draft) =>
+      applyRemoteDraft(draft.chatGuid, (content: draft.content, syncedAt: draft.updatedAt), event: draft);
+
+  Future<void> applyRemoteDraft(String guid, DraftUpdate update, {RemoteChatDraft? event}) async {
+    final stored = kIsWeb ? null : Chat.findOne(guid: guid);
+    if (!kIsWeb && (stored == null || stored.dateDeleted != null)) return;
+    final chat = _draftSaves[guid]?.chat ?? findChatByGuid(guid) ?? stored;
+    if (chat == null || chat.dateDeleted != null) return;
+    final syncedAt = max(chat.textFieldSyncedAt ?? -1, stored?.textFieldSyncedAt ?? -1);
+    if (event != null && !event.isNewerThan(syncedAt)) return;
+    if (event != null) _draftsChangedDuringPull?.add(guid);
+    if (chat.textFieldPendingSync || (_draftSaves[guid] == null && (stored?.textFieldPendingSync ?? false))) {
+      if (event != null) _deferDraftEvent(event);
+      return;
+    }
+    final contentChanged = _draftContent(chat) != update.content;
+    if (!contentChanged &&
+        chat.textFieldSyncedAt == update.syncedAt &&
+        (stored == null || (_draftContent(stored) == update.content && stored.textFieldSyncedAt == update.syncedAt))) {
+      return;
+    }
+    final saved = _saveDraft(chat, update.content, pending: false, syncedAt: update.syncedAt);
+    if (contentChanged && GetIt.I.isRegistered<EventDispatcher>()) EventDispatcherSvc.emit('remote-draft-applied', guid);
+    await saved;
+  }
+
+  void _resetDraftBaselines() {
+    if (!kIsWeb) {
+      Database.runInTransaction(TxMode.write, () {
+        final query = Database.chats.query(Chat_.textFieldSyncedAt.notNull()).build();
+        final chats = query.find();
+        query.close();
+        for (final chat in chats) {
+          chat.textFieldSyncedAt = null;
+        }
+        Database.chats.putMany(chats);
+      });
+    }
+    for (final state in chatStates.values) {
+      state.chat.textFieldSyncedAt = null;
+    }
+    for (final save in _draftSaves.values) {
+      save.chat.textFieldSyncedAt = null;
+    }
+  }
+
+  Future<void> pullDrafts() async {
+    final server = SettingsSvc.settings.serverAddress.value;
+    if (_draftsChangedDuringPull != null && _draftPullServer == server) return;
+    _draftPullServer = server;
+    _isDraftSyncUnavailable(server);
+    final changed = _draftsChangedDuringPull = <String>{};
+    try {
+      final response = await HttpSvc.chat.getDrafts();
+      if (server != SettingsSvc.settings.serverAddress.value) return;
+      _draftSyncUnavailable = false;
+      final remote = (response.data['data'] as List)
+          .map((data) => RemoteChatDraft.fromMap((data as Map).cast()))
+          .toList();
+      final baselineServer = PrefsSvc.messaging.draftSyncServer;
+      if (baselineServer != server) {
+        if (baselineServer != null) {
+          await Future.wait([for (final save in _draftSaves.values) save.write]);
+          if (server != SettingsSvc.settings.serverAddress.value) return;
+          _resetDraftBaselines();
+        }
+        await PrefsSvc.messaging.setDraftSyncServer(server);
+        if (server != SettingsSvc.settings.serverAddress.value) return;
+        final serverTimes = {for (final draft in remote) draft.chatGuid: draft.updatedAt};
+        for (final draft in _deferredDraftEvents.values.toList()) {
+          if (server != SettingsSvc.settings.serverAddress.value) return;
+          _deferredDraftEvents.remove(draft.chatGuid);
+          if (draft.isNewerThan(serverTimes[draft.chatGuid])) await _applyDraftEvent(draft);
+        }
+      }
+      final Iterable<Chat> candidates;
+      if (kIsWeb) {
+        candidates = allChats;
+      } else {
+        var condition = Chat_.textFieldPendingSync.equals(true) |
+            (Chat_.textFieldText.notNull() & Chat_.textFieldText.notEquals(''));
+        if (remote.isNotEmpty) condition = condition | Chat_.guid.oneOf(remote.map((draft) => draft.chatGuid).toList());
+        final query = Database.chats.query(condition & Chat_.dateDeleted.isNull()).build();
+        try {
+          candidates = await query.findAsync();
+        } finally {
+          query.close();
+        }
+      }
+      if (server != SettingsSvc.settings.serverAddress.value) return;
+      final local = <String, LocalDraft>{};
+      for (final candidate in candidates) {
+        final chat = _draftSaves[candidate.guid]?.chat ?? findChatByGuid(candidate.guid) ?? candidate;
+        local[chat.guid] = (
+          content: _draftContent(chat),
+          pending: chat.textFieldPendingSync,
+          syncedAt: chat.textFieldSyncedAt,
+        );
+      }
+      for (final (:chat, write: _) in _draftSaves.values) {
+        if (chat.textFieldPendingSync) {
+          local[chat.guid] = (content: _draftContent(chat), pending: true, syncedAt: chat.textFieldSyncedAt);
+        }
+      }
+      final plan = reconcileDrafts(local, remote, sameServer: baselineServer == server);
+      await Future.wait([
+        for (final entry in plan.updates.entries)
+          if (!changed.contains(entry.key)) applyRemoteDraft(entry.key, entry.value),
+        for (final guid in plan.pushes)
+          if (local[guid]!.pending || !changed.contains(guid)) _pushDraft(guid, bootstrap: !local[guid]!.pending),
+      ]);
+    } catch (error) {
+      _handleDraftRequestFailure(server, error);
+    } finally {
+      if (identical(_draftsChangedDuringPull, changed)) _draftsChangedDuringPull = null;
+    }
   }
 
   /// Set chat text field attachments

@@ -95,6 +95,21 @@ class ActionHandler extends GetxService {
     }
   }
 
+  Future<bool> handleChatSpamVerdictChanged(Map<String, dynamic> data) async {
+    final String? guid = data['chatGuid'];
+    final String? verdict = data['spamVerdict'];
+    if (guid == null || (verdict != 'spam' && verdict != 'not_spam')) return true;
+    final chatsRegistered = GetIt.I.isRegistered<ChatsService>();
+    final chat = (chatsRegistered ? ChatsSvc.findChatByGuid(guid) : null) ?? Chat.findOne(guid: guid);
+    if (chat == null) return false;
+    chat.spamVerdict = verdict;
+    await chat.saveAsync(updateSpamVerdict: true);
+    if (chatsRegistered) ChatsSvc.updateChat(chat, override: true);
+    return true;
+  }
+
+  Future<void> handleChatDraftUpdated(Map<String, dynamic> data) => ChatsSvc.receiveRemoteDraft(data);
+
   Future<void> handleEvent(String event, Map<String, dynamic> data, String source, {bool useQueue = true}) async {
     Logger.info("Received $event from $source");
     switch (event) {
@@ -163,16 +178,10 @@ class ActionHandler extends GetxService {
         }
         return;
       case "chat-spam-verdict-changed":
-        final String? spamChatGuid = data["chatGuid"];
-        final String? verdict = data["spamVerdict"];
-        if (spamChatGuid == null || (verdict != "spam" && verdict != "not_spam")) return;
-        final chatsRegistered = GetIt.I.isRegistered<ChatsService>();
-        final spamChat = (chatsRegistered ? ChatsSvc.findChatByGuid(spamChatGuid) : null) ??
-            Chat.findOne(guid: spamChatGuid);
-        if (spamChat == null) return;
-        spamChat.spamVerdict = verdict;
-        await spamChat.saveAsync(updateSpamVerdict: true);
-        if (chatsRegistered) ChatsSvc.updateChat(spamChat, override: true);
+        await handleChatSpamVerdictChanged(data);
+        return;
+      case "chat-draft-updated":
+        await handleChatDraftUpdated(data);
         return;
       case "chat-read-status-changed":
         final String? chatGuid = data["chatGuid"];

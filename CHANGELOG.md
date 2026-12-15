@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 — Draft sync across devices
+
+- **Drafts:** a chat's unsent text, with its mentions and formatting, now follows you between the Pixel and the desktop apps. It reaches the other devices about a second after you stop typing, and sending the message clears it everywhere. Attachments stay on the device that picked them. This needs the fork server's draft store (`feat/draft-sync`, deployed to the Mac mini 2026-12-15); with a server that lacks it, drafts stay local as before.
+- **Conflicts:** the last draft the server accepts wins. A draft arriving from another device never replaces text you are typing in an open chat. Drafts written before this update are uploaded on first connect when the server has none for that chat, and otherwise replaced by the server's copy; switching servers uploads local drafts instead of clearing them.
+- **Privacy:** draft text is stored on the Mac mini and reaches the Pixel through Firebase Cloud Messaging, as message text already does. Drafts over about 3,000 characters skip FCM and arrive when the app next connects.
+
 ## 2026-12-03 — Conversation list scrolling
 
 - **Material list:** the Start chat button no longer rebuilds on every frame while the list scrolls. Since 2026-11-28 it rebuilt on each scroll-metrics change, and a lazily built list reports one nearly every frame; it now rebuilds only when the list crosses the near-top line that shows or hides the scroll-to-top arrow, including when a shrinking list clamps the offset. On the Pixel, frames held for two refreshes during a simulated scroll dropped from 302 to 260 of about 1,500.

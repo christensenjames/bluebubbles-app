@@ -673,15 +673,7 @@ class ChatCreatorController extends StatefulController {
       activeCVC.replyToMessage = null;
     }
 
-    // Always clear text/attachments from the CVC and the persisted draft before navigating.
-    // - pendingSend path: data already captured above; dispose() must not re-save it as a draft.
-    // - messageSentWithChat path: message sent via createChat; nothing left to draft.
-    // Awaiting the DB clear ensures ConversationTextFieldState.getTextDraft() finds '' when
-    // the new ConversationView initializes, so the text field starts empty.
-    // Also clear activeCVC.chat.textFieldText directly: cvc() may return an already-registered
-    // CVC whose .chat is an older object instance than resolvedChat, so setChatTextFieldText
-    // would update state.chat but not the CVC's own .chat — getTextDraft() reads the latter.
-    activeCVC.chat.textFieldText = '';
+    // Capture the message above so the old composer cannot save it again as a draft during navigation.
     activeCVC.textController.clear();
     activeCVC.pickedAttachments.clear();
     await ChatsSvc.setChatTextFieldText(chat, '');

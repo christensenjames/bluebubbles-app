@@ -125,6 +125,8 @@ class ChatActions {
       if (updateFlags['updateTextFieldText']!) {
         chat.textFieldText = inputChat.textFieldText;
         chat.textFieldRuns = inputChat.textFieldRuns;
+        chat.textFieldPendingSync = inputChat.textFieldPendingSync;
+        chat.textFieldSyncedAt = inputChat.textFieldSyncedAt;
       }
       if (updateFlags['updateTextFieldAttachments']!) {
         chat.textFieldAttachments = inputChat.textFieldAttachments;
@@ -270,7 +272,12 @@ class ChatActions {
           }
           target.autoSendReadReceipts ??= legacy.autoSendReadReceipts;
           target.autoSendTypingIndicators ??= legacy.autoSendTypingIndicators;
-          if (target.textFieldText?.isEmpty ?? true) target.textFieldText = legacy.textFieldText;
+          if (!target.textFieldPendingSync && (target.textFieldText?.isEmpty ?? true)) {
+            target.textFieldText = legacy.textFieldText;
+            target.textFieldRuns = legacy.textFieldRuns;
+            target.textFieldPendingSync = legacy.textFieldPendingSync;
+            target.textFieldSyncedAt = null;
+          }
           if (target.textFieldAttachments.isEmpty) target.textFieldAttachments = legacy.textFieldAttachments;
           Database.chats.put(target);
         }
@@ -308,6 +315,8 @@ class ChatActions {
         // The row stays, so its draft would come back with the chat
         dbChat.textFieldText = null;
         dbChat.textFieldRuns = null;
+        dbChat.textFieldPendingSync = false;
+        dbChat.textFieldSyncedAt = null;
         dbChat.textFieldAttachments = [];
         chatBox.put(dbChat);
       }

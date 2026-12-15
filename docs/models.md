@@ -34,6 +34,8 @@ After any `@Entity` annotation change: run `dart run build_runner build`. Never 
 | `autoSendTypingIndicators` | `bool?` | Per-chat override of the global setting |
 | `textFieldText` | `String?` | Persisted draft text for the compose field |
 | `textFieldRuns` | `String?` | JSON list of the draft's `Run`s (mentions) over `textFieldText`; null when none |
+| `textFieldPendingSync` | `bool` | The draft changed on this device and the server has not accepted it yet (draft sync) |
+| `textFieldSyncedAt` | `int?` | Server `updatedAt` of the last draft state known to match the server; null when never synced against the current server |
 | `textFieldAttachments` | `List<String>` | Persisted draft attachment paths |
 | `dbOnlyLatestMessageDate` | `DateTime?` | `@Property(uid: 526293286661780207)` -- sort key kept in sync with `dbLatestMessage` via `setLatestMessage()` |
 | `dateDeleted` | `DateTime?` | -- |

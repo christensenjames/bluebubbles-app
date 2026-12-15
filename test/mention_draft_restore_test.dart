@@ -76,6 +76,20 @@ void main() {
       expect(shared.map((m) => m.address), [alice.address]);
     });
 
+    test('remote formatting replaces runs even when text and cursor are unchanged', () {
+      const text = 'Hi Alice and Bob!';
+      controller.setTextAndRuns(text, []);
+      List<String?>? renderedMentions;
+      controller.addListener(() {
+        renderedMentions = controller.mentionRuns.map((run) => run.attributes!.mention).toList();
+      });
+
+      controller.restoreDraft(text, persistedRuns(), [alice, bob], replace: true);
+
+      expect(renderedMentions, [alice.address, bob.address]);
+      expect(controller.selection.baseOffset, text.length);
+    });
+
     test('same literal text containing a legacy marker is not decoded', () {
       controller.text = 'Hi ￼0￼!';
       controller.selection = const TextSelection.collapsed(offset: 4);

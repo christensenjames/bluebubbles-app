@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:bluebubbles/services/backend/settings/shared_preferences_service.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
+import 'package:uuid/uuid.dart';
 
 class ReplyToMessageState {
   final String messageGuid;
@@ -29,10 +30,35 @@ class SharedPreferencesMessagingActions {
   // Enough for a chat's own favourites; kept short since there's one list per chat
   static const int _chatTapbackEmojiLimit = 8;
   static const String _seenSharedPhotoPrefix = 'seen-shared-photo';
+  static const String _draftOriginKey = 'draftOrigin';
+  static const String _draftServerKey = 'draftSyncServer';
 
   final SharedPreferencesService service;
 
   SharedPreferencesMessagingActions(this.service);
+
+  String? get draftSyncServer => service.i.getString(_draftServerKey);
+
+  Future<void> setDraftSyncServer(String server) => service.i.setString(_draftServerKey, server);
+
+  String? get _storedDraftOrigin => service.i.getString(_draftOriginKey);
+
+  Future<String?> readDraftOrigin() async {
+    if (_storedDraftOrigin == null) await service.i.reloadCache();
+    return _storedDraftOrigin;
+  }
+
+  Future<String> getOrCreateDraftOrigin() => _draftOrigin ??= _loadOrCreateDraftOrigin();
+
+  Future<String>? _draftOrigin;
+
+  Future<String> _loadOrCreateDraftOrigin() async {
+    final existing = await readDraftOrigin();
+    if (existing != null) return existing;
+    final origin = const Uuid().v4();
+    await service.i.setString(_draftOriginKey, origin);
+    return origin;
+  }
 
   /// A sticker in the recent tapbacks, counted alongside the emoji: no emoji starts with this
   static const String stickerTapbackPrefix = 'sticker:';

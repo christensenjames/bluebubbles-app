@@ -489,11 +489,7 @@ class ChatState {
     // (e.g. a group-event whose sender handle was just added to the DB).
     updateTitleInternal(_computeTitle());
 
-    // NOTE: textFieldText and textFieldAttachments are intentionally NOT synced here.
-    // They are purely client-side fields managed exclusively by setChatTextFieldText /
-    // setChatTextFieldAttachments. Refreshing them from a server-triggered updateFromChat
-    // call (e.g. a new message arriving before the async draft DB-write completes) would
-    // race with the in-flight save and silently wipe the user's draft.
+    // Drafts are updated separately by ChatsService; chat metadata can arrive before a draft save completes.
 
     // Update other properties directly
     if (autoSendReadReceipts.value != updatedChat.autoSendReadReceipts) {

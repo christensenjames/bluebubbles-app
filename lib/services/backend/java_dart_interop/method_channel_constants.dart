@@ -13,6 +13,7 @@ abstract class MethodChannelInboundMethods {
   static const String markChatRead = 'MarkChatRead';
   static const String chatReadStatusChanged = 'chat-read-status-changed';
   static const String chatSpamVerdictChanged = 'chat-spam-verdict-changed';
+  static const String chatDraftUpdated = 'chat-draft-updated';
   static const String mediaColors = 'MediaColors';
   static const String incomingFacetime = 'incoming-facetime';
   static const String ftCallStatusChanged = 'ft-call-status-changed';
