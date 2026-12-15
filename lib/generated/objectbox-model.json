@@ -109,7 +109,7 @@
     },
     {
       "id": "3:9017250848141753702",
-      "lastPropertyId": "42:2602396250608668078",
+      "lastPropertyId": "44:2404211120915139957",
       "name": "Chat",
       "properties": [
         {
@@ -272,6 +272,16 @@
           "id": "42:2602396250608668078",
           "name": "knownGroupPhotoGuid",
           "type": 9
+        },
+        {
+          "id": "43:6497309670205698624",
+          "name": "textFieldPendingSync",
+          "type": 1
+        },
+        {
+          "id": "44:2404211120915139957",
+          "name": "textFieldSyncedAt",
+          "type": 6
         }
       ],
       "relations": [

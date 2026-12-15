@@ -8,6 +8,20 @@ class ChatApi {
 
   ChatApi(this._svc);
 
+  Future<Response> getDrafts() => _svc.runApiGuarded(() async {
+        final response = await _svc.dio.get("${_svc.apiRoot}/draft");
+        return _svc.returnSuccessOrError(response);
+      });
+
+  Future<Response> setDraft(String guid, {required String text, required String? runs, required String origin}) =>
+      _svc.runApiGuarded(() async {
+        final response = await _svc.dio.post(
+          "${_svc.apiRoot}/draft/${Uri.encodeComponent(guid)}",
+          data: {"text": text, "runs": runs, "origin": origin},
+        );
+        return _svc.returnSuccessOrError(response);
+      });
+
   /// Query the chat DB. Use [withQuery] to specify what you would like in the
   /// response or how to query the DB.
   ///

@@ -153,7 +153,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(3, 9017250848141753702),
     name: 'Chat',
-    lastPropertyId: const obx_int.IdUid(42, 2602396250608668078),
+    lastPropertyId: const obx_int.IdUid(44, 2404211120915139957),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -344,6 +344,18 @@ final _entities = <obx_int.ModelEntity>[
         id: const obx_int.IdUid(42, 2602396250608668078),
         name: 'knownGroupPhotoGuid',
         type: 9,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(43, 6497309670205698624),
+        name: 'textFieldPendingSync',
+        type: 1,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(44, 2404211120915139957),
+        name: 'textFieldSyncedAt',
+        type: 6,
         flags: 0,
       ),
     ],
@@ -1516,7 +1528,7 @@ obx_int.ModelDefinition getObjectBoxModel() {
         final knownGroupPhotoGuidOffset = object.knownGroupPhotoGuid == null
             ? null
             : fbb.writeString(object.knownGroupPhotoGuid!);
-        fbb.startTable(43);
+        fbb.startTable(45);
         fbb.addInt64(0, object.id ?? 0);
         fbb.addOffset(2, guidOffset);
         fbb.addOffset(4, chatIdentifierOffset);
@@ -1551,6 +1563,8 @@ obx_int.ModelDefinition getObjectBoxModel() {
         fbb.addOffset(39, spamVerdictOffset);
         fbb.addOffset(40, textFieldRunsOffset);
         fbb.addOffset(41, knownGroupPhotoGuidOffset);
+        fbb.addBool(42, object.textFieldPendingSync);
+        fbb.addInt64(43, object.textFieldSyncedAt);
         fbb.finish(fbb.endTable());
         return object.id ?? 0;
       },
@@ -1612,6 +1626,17 @@ obx_int.ModelDefinition getObjectBoxModel() {
         final textFieldRunsParam = const fb.StringReader(
           asciiOptimization: true,
         ).vTableGetNullable(buffer, rootOffset, 84);
+        final textFieldPendingSyncParam = const fb.BoolReader().vTableGet(
+          buffer,
+          rootOffset,
+          88,
+          false,
+        );
+        final textFieldSyncedAtParam = const fb.Int64Reader().vTableGetNullable(
+          buffer,
+          rootOffset,
+          90,
+        );
         final textFieldAttachmentsParam = const fb.ListReader<String>(
           fb.StringReader(asciiOptimization: true),
           lazy: false,
@@ -1673,6 +1698,8 @@ obx_int.ModelDefinition getObjectBoxModel() {
                 autoSendTypingIndicators: autoSendTypingIndicatorsParam,
                 textFieldText: textFieldTextParam,
                 textFieldRuns: textFieldRunsParam,
+                textFieldPendingSync: textFieldPendingSyncParam,
+                textFieldSyncedAt: textFieldSyncedAtParam,
                 textFieldAttachments: textFieldAttachmentsParam,
                 dateDeleted: dateDeletedParam,
                 style: styleParam,
@@ -2961,6 +2988,16 @@ class Chat_ {
   /// See [Chat.knownGroupPhotoGuid].
   static final knownGroupPhotoGuid = obx.QueryStringProperty<Chat>(
     _entities[1].properties[30],
+  );
+
+  /// See [Chat.textFieldPendingSync].
+  static final textFieldPendingSync = obx.QueryBooleanProperty<Chat>(
+    _entities[1].properties[31],
+  );
+
+  /// See [Chat.textFieldSyncedAt].
+  static final textFieldSyncedAt = obx.QueryIntegerProperty<Chat>(
+    _entities[1].properties[32],
   );
 
   /// see [Chat.handles]

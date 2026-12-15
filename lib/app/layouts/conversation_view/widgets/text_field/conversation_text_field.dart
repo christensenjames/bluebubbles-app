@@ -17,6 +17,7 @@ import 'package:bluebubbles/app/wrappers/stateful_boilerplate.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/helpers/helpers.dart';
 import 'package:bluebubbles/services/services.dart';
+import 'package:bluebubbles/services/ui/chat/draft_reconcile.dart';
 import 'package:bluebubbles/services/ui/chat/send_data.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:flutter/foundation.dart';
@@ -48,6 +49,11 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
   final recorderController = kIsWeb ? null : RecorderController();
   final localController = ConversationTextFieldLocalController();
   bool _sending = false;
+  late String _savedDraftText;
+  late List<Run> _savedDraftRuns;
+  bool _restoringDraft = false;
+  bool _remoteDraftDeferred = false;
+  late final StreamSubscription _draftSubscription;
 
   Chat get chat => controller.chat;
 
@@ -62,6 +68,10 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
 
     // Load the initial chat drafts
     getDrafts();
+    _rememberDraft();
+    _draftSubscription = EventDispatcherSvc.stream.listen((event) {
+      if (event.type == 'remote-draft-applied' && event.data == chatGuid && mounted) _applyRemoteDraft();
+    });
 
     // Save state
     localController.oldTextFieldSelection.value = controller.textController.selection;
@@ -94,25 +104,51 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
     await getAttachmentDrafts();
   }
 
-  void getTextDraft({String? text}) {
-    // Skip restoring a draft when navigating from the chat creator — the send path
-    // clears both the text controller and the persisted draft before navigating, so
-    // any non-empty value here would be a stale artifact on the CVC's chat object.
+  void getTextDraft() {
     if (controller.fromChatCreator) return;
-    // Read from ChatState — it is the source of truth and is always up-to-date,
-    // even before the async DB write from a previous session has completed.
-    final state = ChatsSvc.getChatState(chatGuid);
-    final incomingText = text ?? state?.textFieldText.value ?? chat.textFieldText;
-    if (incomingText != null && incomingText.isNotEmpty) {
-      final storedRuns = text != null || incomingText == controller.textController.text
-          ? null
-          : (state != null ? state.textFieldRuns.value : chat.textFieldRuns);
-      controller.textController.restoreDraft(
-        incomingText,
-        storedRuns == null ? null : (jsonDecode(storedRuns) as List).map((r) => Run.fromMap((r as Map).cast())).toList(),
-        state?.participants.map((hs) => hs.handle) ?? chat.people,
-      );
+    final draft = ChatsSvc.getChatDraft(chat);
+    if (draft.text.isNotEmpty) _restoreDraft(draft);
+  }
+
+  bool get _draftDirty =>
+      controller.textController.text != _savedDraftText || !listEquals(controller.textController.runs, _savedDraftRuns);
+
+  bool get _isComposing =>
+      controller.textController.value.isComposingRangeValid && !controller.textController.value.composing.isCollapsed;
+
+  void _rememberDraft() {
+    _savedDraftText = controller.textController.text;
+    _savedDraftRuns = controller.textController.runs;
+  }
+
+  void _applyRemoteDraft() {
+    if (_draftDirty || _isComposing) {
+      _remoteDraftDeferred = true;
+      return;
     }
+    _remoteDraftDeferred = false;
+    _restoringDraft = true;
+    try {
+      _restoreDraft(ChatsSvc.getChatDraft(chat), replace: true);
+      _rememberDraft();
+      localController.oldText.value = "${controller.subjectTextController.text}\n$_savedDraftText";
+      localController.oldTextFieldSelection.value = controller.textController.selection;
+    } finally {
+      _restoringDraft = false;
+    }
+    _matchDraft();
+  }
+
+  void _restoreDraft(DraftContent draft, {bool replace = false}) {
+    final runs = draft.runs;
+    controller.textController.restoreDraft(
+      draft.text,
+      runs == null
+          ? (replace ? const [] : null)
+          : (jsonDecode(runs) as List).map((r) => Run.fromMap((r as Map).cast())).toList(),
+      ChatsSvc.getChatState(chatGuid)?.participants.map((hs) => hs.handle) ?? chat.people,
+      replace: replace,
+    );
   }
 
   Future<void> getAttachmentDrafts({List<String> attachments = const []}) async {
@@ -146,7 +182,11 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
   // the ConversationViewController, which can outlive this widget and hand them to the next one.
   void _onFocusChange() => focusListener(false);
   void _onSubjectFocusChange() => focusListener(true);
-  void _onTextChange() => textListener(false);
+
+  void _onTextChange() {
+    if (!_restoringDraft) textListener(false);
+  }
+
   void _onSubjectTextChange() => textListener(true);
 
   void focusListener(bool subject) async {
@@ -164,8 +204,13 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
     if (!subject) {
       localController.debounceDraftSave?.cancel();
       localController.debounceDraftSave = Timer(const Duration(milliseconds: 500), () {
-        unawaited(ChatsSvc.setChatTextFieldText(chat, controller.textController.text,
-            runs: controller.textController.runs));
+        if (_draftDirty) {
+          _remoteDraftDeferred = false;
+          _rememberDraft();
+          unawaited(ChatsSvc.setChatTextFieldText(chat, _savedDraftText, runs: _savedDraftRuns));
+        } else if (_remoteDraftDeferred) {
+          _applyRemoteDraft();
+        }
       });
     }
 
@@ -245,20 +290,21 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
 
   @override
   void dispose() {
-    final hasDraft = controller.textController.text.trim().isNotEmpty;
     final draftAttachments = controller.pickedAttachments.where((e) => e.path != null).map((e) => e.path!).toList();
-    final draftText = hasDraft ? controller.textController.text : '';
-    final draftRuns = hasDraft ? controller.textController.runs : const <Run>[];
+    final draftDirty = _draftDirty;
+    final draftText = controller.textController.text;
+    final draftRuns = controller.textController.runs;
     final draftChat = chat;
     // The tree is locked during dispose, and updating ChatState here would rebuild Obx widgets (the chat tile's
     // draft line) mid-finalize, so defer the update until after the frame's teardown.
     Future.microtask(() {
-      unawaited(ChatsSvc.setChatTextFieldText(draftChat, draftText, runs: draftRuns));
+      if (draftDirty) unawaited(ChatsSvc.setChatTextFieldText(draftChat, draftText, runs: draftRuns));
       unawaited(ChatsSvc.setChatTextFieldAttachments(draftChat, draftAttachments));
     });
     Logger.debug('Saved composer draft for ${chat.guid} (${controller.composerIds}, has text: ${draftText.isNotEmpty})',
         tag: 'Composer');
 
+    unawaited(_draftSubscription.cancel());
     controller.focusNode.removeListener(_onFocusChange);
     controller.subjectFocusNode.removeListener(_onSubjectFocusChange);
     controller.textController.removeListener(_onTextChange);
@@ -396,6 +442,8 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
     controller.scheduledDate.value = null;
     localController.debounceTyping = null;
     // Clear the draft now that the message has been sent.
+    _remoteDraftDeferred = false;
+    _rememberDraft();
     unawaited(ChatsSvc.setChatTextFieldText(chat, ''));
     unawaited(ChatsSvc.setChatTextFieldAttachments(chat, []));
   }

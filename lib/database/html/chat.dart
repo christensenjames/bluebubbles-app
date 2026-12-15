@@ -66,6 +66,8 @@ class Chat {
   String? textFieldText;
   /// JSON list of the draft's runs over [textFieldText].
   String? textFieldRuns;
+  bool textFieldPendingSync;
+  int? textFieldSyncedAt;
   List<String> textFieldAttachments = [];
   Message? _latestMessage;
 
@@ -123,6 +125,8 @@ class Chat {
     this.autoSendTypingIndicators = true,
     this.textFieldText,
     this.textFieldRuns,
+    this.textFieldPendingSync = false,
+    this.textFieldSyncedAt,
     this.textFieldAttachments = const [],
     this.dateDeleted,
     this.style,
@@ -168,6 +172,11 @@ class Chat {
       lastReadMessageGuid: json["lastReadMessageGuid"],
       customThemeLight: json["customThemeLight"],
       customThemeDark: json["customThemeDark"],
+      textFieldText: json["textFieldText"],
+      textFieldRuns: json["textFieldRuns"],
+      textFieldPendingSync: json["textFieldPendingSync"] ?? false,
+      textFieldSyncedAt: json["textFieldSyncedAt"],
+      textFieldAttachments: (json["textFieldAttachments"] as List?)?.cast<String>() ?? const [],
     );
   }
 
@@ -194,7 +203,12 @@ class Chat {
     return this;
   }
 
-  Future<Chat> saveAsync({bool updateSpamVerdict = false}) async => save();
+  Future<Chat> saveAsync({
+    bool updateSpamVerdict = false,
+    bool updateTextFieldText = false,
+    bool updateTextFieldAttachments = false,
+  }) async =>
+      save(updateTextFieldText: updateTextFieldText, updateTextFieldAttachments: updateTextFieldAttachments);
 
   Chat changeName(String? name) {
     displayName = name;
@@ -523,9 +537,11 @@ class Chat {
     _pinIndex.value ??= other._pinIndex.value;
     autoSendReadReceipts ??= other.autoSendReadReceipts;
     autoSendTypingIndicators ??= other.autoSendTypingIndicators;
-    if (textFieldText == null) {
+    if (textFieldText == null && !textFieldPendingSync && textFieldSyncedAt == null) {
       textFieldText = other.textFieldText;
       textFieldRuns = other.textFieldRuns;
+      textFieldPendingSync = other.textFieldPendingSync;
+      textFieldSyncedAt = other.textFieldSyncedAt;
     }
     if (textFieldAttachments.isEmpty) {
       textFieldAttachments.addAll(other.textFieldAttachments);
@@ -596,5 +612,10 @@ class Chat {
         "lastReadMessageGuid": lastReadMessageGuid,
         "customThemeLight": customThemeLight,
         "customThemeDark": customThemeDark,
+        "textFieldText": textFieldText,
+        "textFieldRuns": textFieldRuns,
+        "textFieldPendingSync": textFieldPendingSync,
+        "textFieldSyncedAt": textFieldSyncedAt,
+        "textFieldAttachments": textFieldAttachments,
       };
 }

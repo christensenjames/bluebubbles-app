@@ -43,6 +43,10 @@ class Chat {
   /// JSON list of the draft's runs over [textFieldText].
   @Property(uid: 4875992845906556952)
   String? textFieldRuns;
+  @Property(uid: 6497309670205698624)
+  bool textFieldPendingSync;
+  @Property(uid: 2404211120915139957)
+  int? textFieldSyncedAt;
   List<String> textFieldAttachments = [];
 
   /// ObjectBox ToOne relation to the latest message for O(1) lookup.
@@ -170,6 +174,8 @@ class Chat {
     this.autoSendTypingIndicators,
     this.textFieldText,
     this.textFieldRuns,
+    this.textFieldPendingSync = false,
+    this.textFieldSyncedAt,
     this.textFieldAttachments = const [],
     this.dateDeleted,
     this.style,
@@ -227,6 +233,8 @@ class Chat {
       serverGroupPhotoGuid: json["serverGroupPhotoGuid"] ?? groupPhotoGuidInProperties(json["properties"]),
       textFieldText: json["textFieldText"],
       textFieldRuns: json["textFieldRuns"],
+      textFieldPendingSync: json["textFieldPendingSync"] ?? false,
+      textFieldSyncedAt: json["textFieldSyncedAt"],
       textFieldAttachments: (json["textFieldAttachments"] as List?)?.cast<String>() ?? const [],
     );
   }
@@ -844,9 +852,11 @@ class Chat {
     _pinIndex.value ??= other._pinIndex.value;
     autoSendReadReceipts ??= other.autoSendReadReceipts;
     autoSendTypingIndicators ??= other.autoSendTypingIndicators;
-    if (textFieldText == null) {
+    if (textFieldText == null && !textFieldPendingSync && textFieldSyncedAt == null) {
       textFieldText = other.textFieldText;
       textFieldRuns = other.textFieldRuns;
+      textFieldPendingSync = other.textFieldPendingSync;
+      textFieldSyncedAt = other.textFieldSyncedAt;
     }
     if (textFieldAttachments.isEmpty) {
       textFieldAttachments.addAll(other.textFieldAttachments);
@@ -928,6 +938,8 @@ class Chat {
       "serverGroupPhotoGuid": serverGroupPhotoGuid,
       "textFieldText": textFieldText,
       "textFieldRuns": textFieldRuns,
+      "textFieldPendingSync": textFieldPendingSync,
+      "textFieldSyncedAt": textFieldSyncedAt,
       "textFieldAttachments": textFieldAttachments,
       "dbOnlyLatestMessageDate": dbOnlyLatestMessageDate?.millisecondsSinceEpoch,
       "dbLatestMessageId": dbLatestMessage.targetId,

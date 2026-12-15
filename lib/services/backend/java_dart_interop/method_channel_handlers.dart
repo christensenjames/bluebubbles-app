@@ -38,6 +38,7 @@ class MethodChannelHandlers {
       MethodChannelInboundMethods.markChatRead: _handleMarkChatRead,
       MethodChannelInboundMethods.chatReadStatusChanged: _handleChatReadStatusChanged,
       MethodChannelInboundMethods.chatSpamVerdictChanged: _handleChatSpamVerdictChanged,
+      MethodChannelInboundMethods.chatDraftUpdated: _handleChatDraftUpdated,
       MethodChannelInboundMethods.mediaColors: _handleMediaColors,
       MethodChannelInboundMethods.incomingFacetime: _handleIncomingFacetime,
       MethodChannelInboundMethods.ftCallStatusChanged: _handleFtCallStatusChanged,
@@ -391,16 +392,14 @@ class MethodChannelHandlers {
     if (_socketWillDeliver) return _ok();
     await Database.waitForInit();
     if (arguments == null) return _retry();
-    final data = ServerPayload.fromJson(arguments).data;
-    final String? guid = data['chatGuid'];
-    final String? verdict = data['spamVerdict'];
-    if (guid == null || (verdict != 'spam' && verdict != 'not_spam')) return _ok();
-    final chatsRegistered = GetIt.I.isRegistered<ChatsService>();
-    final chat = (chatsRegistered ? ChatsSvc.findChatByGuid(guid) : null) ?? Chat.findOne(guid: guid);
-    if (chat == null) return _retry();
-    chat.spamVerdict = verdict;
-    await chat.saveAsync(updateSpamVerdict: true);
-    if (chatsRegistered) ChatsSvc.updateChat(chat, override: true);
+    return MessageHandlerSvc.handleChatSpamVerdictChanged(ServerPayload.fromJson(arguments).data);
+  }
+
+  Future<bool> _handleChatDraftUpdated(MethodCall _, Map<String, dynamic>? arguments) async {
+    if (_socketWillDeliver) return _ok();
+    await Database.waitForInit();
+    if (arguments == null || !GetIt.I.isRegistered<ChatsService>()) return _retry();
+    await MessageHandlerSvc.handleChatDraftUpdated(ServerPayload.fromJson(arguments).data);
     return _ok();
   }
 

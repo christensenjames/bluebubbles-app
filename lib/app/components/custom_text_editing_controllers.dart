@@ -480,14 +480,19 @@ class MentionTextEditingController extends SpellCheckTextEditingController {
   void setTextAndRuns(String newText, List<Run> newRuns) {
     runs = newRuns.where((r) => r.range[0] >= 0 && r.range[0] + r.range[1] <= newText.length).toList()
       ..sort((a, b) => a.range[0].compareTo(b.range[0]));
-    super.value = TextEditingValue(
+    final next = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: newText.length),
     );
+    if (next == value) {
+      notifyListeners();
+    } else {
+      super.value = next;
+    }
   }
 
-  void restoreDraft(String draft, List<Run>? storedRuns, Iterable<Handle> participants) {
-    final sameText = text == draft;
+  void restoreDraft(String draft, List<Run>? storedRuns, Iterable<Handle> participants, {bool replace = false}) {
+    final sameText = !replace && text == draft;
     final fresh = participants.map((handle) => Mentionable(handle: handle)).toList();
     mentionables.replaceRange(0, mentionables.length, fresh);
     final (draftText, draftRuns) = sameText
