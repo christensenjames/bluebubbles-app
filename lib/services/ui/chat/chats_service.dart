@@ -1989,6 +1989,7 @@ class ChatsService {
       return;
     }
     final saved = _saveDraft(chat, update.content, pending: false, syncedAt: update.syncedAt);
+    // 'remote-draft-applied' (data: chat guid) tells that chat's open composer to show the new draft.
     if (contentChanged && GetIt.I.isRegistered<EventDispatcher>()) EventDispatcherSvc.emit('remote-draft-applied', guid);
     await saved;
   }

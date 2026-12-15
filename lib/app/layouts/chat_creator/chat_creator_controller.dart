@@ -691,7 +691,7 @@ class ChatCreatorController extends StatefulController {
 
     NavigationSvc.pushAndRemoveUntil(
       Get.context!,
-      ConversationView(chat: chat, customService: messagesService, fromChatCreator: true),
+      ConversationView(chat: chat, customService: messagesService, fromChatCreator: hasContent),
       (route) => route.isFirst,
       closeActiveChat: false,
       animate: false,

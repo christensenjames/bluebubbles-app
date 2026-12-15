@@ -9,6 +9,7 @@
 | `send_data.dart` | `SendData` — everything one send operation needs, passed from the text field to `SendAnimation` |
 | `chat_stats/` | Chat statistics: computer, models and queries |
 | `message_list_gate.dart` | FIFO gate that defers message list mutations while a send animation is in flight |
+| `draft_reconcile.dart` | `reconcileDrafts` — decides which local drafts to push and which server drafts to apply on draft sync |
 
 ---
 

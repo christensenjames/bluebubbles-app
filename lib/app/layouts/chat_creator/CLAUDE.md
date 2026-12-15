@@ -38,5 +38,5 @@ When ready to replace the legacy creator, update these two call sites:
 3. User selects a chat or contact → chip appears; iMessage status fetched async for chip color
 4. If selected handles match an existing chat → `MessagesView` replaces the search list (embedded preview)
 5. User types a message in the text field at the bottom; replies + attachments work for existing chats
-6. On send to existing chat: navigates immediately to `ConversationView` with `fromChatCreator: true` and the same `customService`; message is sent in `ConversationView.onInit`
+6. On send to existing chat: navigates immediately to `ConversationView` with the same `customService` (`fromChatCreator: true` only when there is text or attachments to send, so an open-only tap restores the chat's draft); message is sent in `ConversationView.onInit`
 7. On send to new contact set: `HttpSvc.createChat(...)` → progress dialog → save → navigate
