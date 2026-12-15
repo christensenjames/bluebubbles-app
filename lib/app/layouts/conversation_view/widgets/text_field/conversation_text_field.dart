@@ -95,7 +95,12 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
   /// A draft loads before the text listener that suggests for a partial :emoji or @mention
   void _matchDraft() {
     final text = controller.textController;
-    if (text.text.contains(":")) TextFieldMatchHelper.processEmojiMatches(controller, text, false);
+    if (text.text.contains(":")) {
+      TextFieldMatchHelper.processEmojiMatches(controller, text, false);
+    } else {
+      controller.emojiMatches.setIfChanged([]);
+      controller.emojiSelectedIndex.value = 0;
+    }
     if (SettingsSvc.settings.enablePrivateAPI.value) TextFieldMatchHelper.processMentionMatches(controller, text, false);
   }
 
@@ -143,9 +148,7 @@ class ConversationTextFieldState extends CustomState<ConversationTextField, void
     final runs = draft.runs;
     controller.textController.restoreDraft(
       draft.text,
-      runs == null
-          ? (replace ? const [] : null)
-          : (jsonDecode(runs) as List).map((r) => Run.fromMap((r as Map).cast())).toList(),
+      runs == null ? null : (jsonDecode(runs) as List).map((r) => Run.fromMap((r as Map).cast())).toList(),
       ChatsSvc.getChatState(chatGuid)?.participants.map((hs) => hs.handle) ?? chat.people,
       replace: replace,
     );
