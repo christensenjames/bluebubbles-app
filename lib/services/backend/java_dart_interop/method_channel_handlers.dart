@@ -329,27 +329,24 @@ class MethodChannelHandlers {
     await Database.waitForInit();
     Logger.info('Received markAsRead from Kotlin');
 
-    try {
-      if (arguments != null) {
-        final String? guid = arguments['chatGuid'];
-        final Chat? chat =
-            (guid != null && GetIt.I.isRegistered<ChatsService>() ? ChatsSvc.findChatByGuid(guid) : null) ??
-                Chat.findOne(guid: guid);
-        if (chat != null) {
-          try {
-            // force: a retry after a failed receipt finds the chat already read and would otherwise skip the receipt.
-            await chat.toggleHasUnreadAsync(false, clearLocalNotifications: false, force: true, awaitReadReceipt: true);
-          } finally {
-            if (GetIt.I.isRegistered<ChatsService>()) ChatsSvc.getChatState(chat.guid)?.updateHasUnreadInternal(false);
-          }
-          return await _ok();
-        }
-      }
-    } catch (e, s) {
-      return Future.error(e, s);
-    }
+    final String? guid = arguments?['chatGuid'];
+    if (guid == null) return _retry();
+    final stored = IntentsService.findActiveChat(guid);
+    if (stored == null) return _ok();
 
-    return _retry();
+    final cached = GetIt.I.isRegistered<ChatsService>() ? ChatsSvc.findChatByGuid(guid) : null;
+    final chat = cached != null && cached.id == stored.id ? cached : stored;
+    try {
+      // force: a retry after a failed receipt finds the chat already read and would otherwise skip the receipt.
+      await chat.toggleHasUnreadAsync(false, clearLocalNotifications: false, force: true, awaitReadReceipt: true);
+    } catch (_) {
+      if (IntentsService.findActiveChat(guid)?.id != stored.id) return _ok();
+      rethrow;
+    } finally {
+      final state = GetIt.I.isRegistered<ChatsService>() ? ChatsSvc.getChatState(guid) : null;
+      if (state != null && state.chat.id == stored.id) state.updateHasUnreadInternal(false);
+    }
+    return _ok();
   }
 
   Future<bool> _handleChatReadStatusChanged(MethodCall _, Map<String, dynamic>? arguments) async {

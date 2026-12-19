@@ -306,6 +306,11 @@ class IncomingMessageHandler {
   }
 
   Future<void> _dispatchPayload(IncomingPayload payload) async {
+    final message = payload.message;
+    if (payload.tempGuid != null &&
+        (message.isFromMe != true || (message.guid?.trim().isEmpty ?? true) || message.isSending)) {
+      return;
+    }
     switch (payload.type) {
       case MessageEventType.newMessage:
         await _processNewMessage(payload);
@@ -371,10 +376,11 @@ class IncomingMessageHandler {
     if (existsByTempGuid != null || existsByRealGuid != null) {
       Logger.debug('[new-message] ${m.guid} already in DB — routing to updated-message pipeline', tag: _tag);
       await _processUpdatedMessage(payload.copyWith(type: MessageEventType.updatedMessage));
-      if (!isIsolate && Get.isRegistered<MessagesService>(tag: payload.chat.guid)) {
+      if (m.guid != null && !isIsolate && Get.isRegistered<MessagesService>(tag: payload.chat.guid)) {
         final svc = MessagesSvc(payload.chat.guid);
         if (svc.struct.getMessage(m.guid!) == null) {
-          await svc.addNewMessage(Message.findOne(guid: m.guid) ?? m);
+          final saved = Message.findOne(guid: m.guid);
+          if (saved != null && saved.dateDeleted == null) await svc.addNewMessage(saved);
         }
       }
       return;
@@ -544,19 +550,14 @@ class IncomingMessageHandler {
       tag: _tag,
     );
 
-    // 1. Complete any pending send-progress tracker first.
-    if (tempGuid != null && GetIt.I.isRegistered<OutgoingMessageHandler>()) {
-      OutgoingMsgHandler.completeSendProgressIfExists(tempGuid, Origin.incomingMessageHandler);
-    }
-
-    // 2. Locate the existing DB record.
+    // 1. Locate the existing DB record.
     //    Try tempGuid first (outgoing echo), then fall back to the real GUID
     //    (read-receipt, edit, or a re-delivery of an already-saved message).
     Message? existing;
     if (tempGuid != null) existing = Message.findOne(guid: tempGuid);
     if (existing == null && m.guid != null) existing = Message.findOne(guid: m.guid);
 
-    // 3. Out-of-order buffering.
+    // 2. Out-of-order buffering.
     //    The new-message event hasn't arrived yet — park this payload and
     //    wait.  _flushPendingUpdate will re-invoke this method once the
     //    new-message is processed.
@@ -573,12 +574,19 @@ class IncomingMessageHandler {
     // message would look older than the stored one.
     if (payload.source == MessageSource.methodChannel) m.datePlayed ??= existing.datePlayed;
 
-    // 3b. A group photo resent. Messages writes the group's photo state again under the GUID it already has and
+    // 2b. A group photo resent. Messages writes the group's photo state again under the GUID it already has and
     //     dated now, and the server announces it as a new row. Applying it would move the stored event to now and
     //     draw it a second time after whatever the user just sent, for a photo that did not change.
     if (isGroupPhotoResend(incoming: m, stored: existing)) {
       Logger.debug('[updated-message] ${m.guid} is a group photo resent — keeping the stored row', tag: _tag);
       return;
+    }
+
+    final outgoingSwap = tempGuid != null && existing.guid == tempGuid && existing.isSending;
+
+    // 3. Complete any pending send-progress tracker.
+    if (tempGuid != null && GetIt.I.isRegistered<OutgoingMessageHandler>()) {
+      OutgoingMsgHandler.completeSendProgressIfExists(tempGuid, Origin.incomingMessageHandler);
     }
 
     // 4. Chat hydration.
@@ -590,10 +598,22 @@ class IncomingMessageHandler {
 
     // 5. Persist the GUID swap / field update.
     final existingGuid = tempGuid ?? existing.guid!;
-    final written = await _replaceMessage(c, existingGuid, existing, m);
+    final realGuid = m.guid;
+    var written = await _replaceMessage(c, existingGuid, existing, m);
+    if (outgoingSwap && !written && Message.findOne(guid: realGuid) == null) {
+      final pending = Message.findOne(guid: tempGuid);
+      if (pending == null || pending.id != existing.id) return;
+      Logger.warn('Retrying unpersisted outgoing GUID swap $tempGuid → $realGuid', tag: _tag);
+      written = await _replaceMessage(c, existingGuid, pending, m);
+      if (!written && Message.findOne(guid: realGuid) == null) {
+        Logger.warn('Outgoing GUID swap still missing: $tempGuid → $realGuid', tag: _tag);
+        return;
+      }
+    }
     // A full copy that adds nothing to the stored one leaves it as complete as written
-    if (m.guid != null && (written || (payload.source != MessageSource.methodChannel && !m.fillsGapsIn(existing)))) {
-      _notePersisted(m.guid!, payload.source);
+    if (realGuid != null &&
+        (written || (!outgoingSwap && payload.source != MessageSource.methodChannel && !m.fillsGapsIn(existing)))) {
+      _notePersisted(realGuid, payload.source);
     }
 
     // 6. Persist attachment GUID swaps (e.g. temp attachment → real GUID).
@@ -601,8 +621,8 @@ class IncomingMessageHandler {
 
     // 7. Drive UI reactivity, if not in a background isolate.
     if (!isIsolate) {
-      final saved = Message.findOne(guid: m.guid);
-      if (saved == null) return;
+      final saved = Message.findOne(guid: realGuid);
+      if (saved == null || saved.dateDeleted != null) return;
       _dispatchUpdatedMessage(c, saved, oldGuid: tempGuid);
 
       // 8. Refresh chat-list ordering and subtitle (only if this message is the latest).
@@ -698,8 +718,8 @@ class IncomingMessageHandler {
       }
     } else {
       try {
-        await Message.replaceMessage(existingGuid, replacement);
-        written = true;
+        final saved = await Message.replaceMessage(existingGuid, replacement);
+        written = saved.guid == replacement.guid;
       } catch (ex, st) {
         Logger.warn(
           '[_replaceMessage] failed: $existingGuid → ${replacement.guid}',

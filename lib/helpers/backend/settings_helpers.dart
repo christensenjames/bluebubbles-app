@@ -18,7 +18,10 @@ Future<bool> saveNewServerUrl(String newServerUrl,
   if (addressChanged || resetTrust) {
     SettingsSvc.settings.serverCertificateFingerprint.value = "";
     serverCertificateMismatch.value = false;
-    await SettingsSvc.settings.saveOneAsync("serverCertificateFingerprint");
+    if (!force && !addressChanged) {
+      await SettingsSvc.settings.saveOneAsync("serverCertificateFingerprint");
+      return false;
+    }
   }
   if (force || addressChanged) {
     SettingsSvc.settings.serverAddress.value = sanitized;
@@ -44,7 +47,12 @@ Future<bool> saveNewServerUrl(String newServerUrl,
       NetworkTasks.setOriginOverride(null);
     }
 
-    await SettingsSvc.settings.saveManyAsync(["serverAddress", ...saveAdditionalSettings]);
+    await SettingsSvc.settings.saveManyAsync([
+      if (addressChanged || resetTrust) "serverCertificateFingerprint",
+      "serverAddress",
+      ...saveAdditionalSettings,
+    ]);
+    if (SettingsSvc.settings.serverAddress.value != sanitized) return false;
 
     // Don't await because we don't care about the result
     if (tryRestartForegroundService) {

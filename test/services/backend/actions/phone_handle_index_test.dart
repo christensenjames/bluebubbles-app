@@ -58,6 +58,19 @@ void main() {
     expect(phones.matches('+442079460018').map((h) => h.address), unorderedEquals(['020 7946 0018', '442079460018']));
   });
 
+  test('a shared local handle matches neither international contact but unique forms still match', () {
+    final phones = PhoneHandleIndex()
+      ..add(Handle(address: '2079460018'))
+      ..add(Handle(address: '02079460018'))
+      ..add(Handle(address: '+12079460018'))
+      ..addContactNumber('+442079460018')
+      ..addContactNumber('+12079460018')
+      ..addContactNumber('00442079460018');
+    expect(phones.matches('+442079460018').single.address, '02079460018');
+    expect(phones.matches('+12079460018').single.address, '+12079460018');
+    expect(phones.matches('2079460018').map((h) => h.address), contains('2079460018'));
+  });
+
   test('known regions link complete national forms without a plus sign', () {
     final phones = PhoneHandleIndex()
       ..add(Handle(address: '16502530000', country: 'us'))

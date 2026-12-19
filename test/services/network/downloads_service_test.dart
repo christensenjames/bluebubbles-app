@@ -620,6 +620,61 @@ void main() {
       expect(changes.hasListener, isFalse);
     });
 
+    test('a preview recovers when Wi-Fi arrives before the initial mobile probe returns', () async {
+      final probe = Completer<List<ConnectivityResult>>();
+      final started = Completer<void>();
+      final rig = _Rig(checkConnectivity: () {
+        if (started.isCompleted) return Future.value([ConnectivityResult.wifi]);
+        started.complete();
+        return probe.future;
+      });
+      final changes = StreamController<List<ConnectivityResult>>.broadcast(sync: true);
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await started.future;
+      changes.add([ConnectivityResult.wifi]);
+      probe.complete([ConnectivityResult.mobile]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.path, rig.attachment.path);
+      expect(changes.hasListener, isFalse);
+    });
+
+    test('a preview remembers an Ethernet handoff while a Wi-Fi retry is still checking connectivity', () async {
+      final retry = Completer<List<ConnectivityResult>>();
+      var network = ConnectivityResult.mobile;
+      final started = Completer<void>();
+      final rig = _Rig(checkConnectivity: () {
+        if (network != ConnectivityResult.wifi) return Future.value([network]);
+        started.complete();
+        return retry.future;
+      });
+      final changes = StreamController<List<ConnectivityResult>>.broadcast(sync: true);
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await rig.until(() => changes.hasListener);
+      network = ConnectivityResult.wifi;
+      changes.add([network]);
+      await started.future;
+      network = ConnectivityResult.ethernet;
+      changes.add([network]);
+      retry.complete([ConnectivityResult.mobile]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.path, rig.attachment.path);
+      expect(changes.hasListener, isFalse);
+    });
+
     test('turning off Wi-Fi only resumes a waiting preview without a connectivity change', () async {
       final rig = _Rig();
       SettingsSvc.settings.onlyWifiDownload.value = true;

@@ -130,18 +130,17 @@ class FirebaseDatabaseService extends GetxService {
     try {
       String? url;
       Logger.info("Fetching new server URL from Firebase");
-      // Use firebase_dart on web and desktop
+      final project = _project;
+      final address = SettingsSvc.settings.serverAddress.value;
+      bool stillCurrent(String expectedAddress) =>
+          SettingsSvc.settings.finishedSetup.value &&
+          !SettingsSvc.fcmData.isNull &&
+          project == _project &&
+          expectedAddress == SettingsSvc.settings.serverAddress.value;
+
       if (kIsWeb || kIsDesktop) {
-        final project = _project;
-        final address = SettingsSvc.settings.serverAddress.value;
         final app = await _appFor(project);
         final result = await readServerUrl(app);
-        if (!SettingsSvc.settings.finishedSetup.value ||
-            SettingsSvc.fcmData.isNull ||
-            project != _project ||
-            address != SettingsSvc.settings.serverAddress.value) {
-          return null;
-        }
         if (result != null) url = sanitizeServerAddress(address: result);
       } else {
         // First, try to auth with FCM with the current data
@@ -150,9 +149,10 @@ class FirebaseDatabaseService extends GetxService {
         url = sanitizeServerAddress(address: await MethodChannelSvc.actions.getServerUrl());
       }
 
-      await saveNewServerUrl(url ?? SettingsSvc.settings.serverAddress.value,
-          force: true, restartSocket: restartSocket);
-      return url;
+      if (!stillCurrent(address)) return null;
+      final target = url ?? address;
+      final saved = await saveNewServerUrl(target, force: true, restartSocket: restartSocket);
+      return saved && stillCurrent(target) ? url : null;
     } catch (e, s) {
       Logger.error("Failed to fetch URL!", error: e, trace: s);
       return null;

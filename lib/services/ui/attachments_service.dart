@@ -46,6 +46,7 @@ class AttachmentPreviewLoader {
   StreamSubscription<List<ConnectivityResult>>? _network;
   Worker? _policy;
   void Function()? _detach;
+  void Function()? _pendingResume;
 
   Object? load(Attachment attachment, {
     required void Function(PlatformFile) onComplete,
@@ -73,6 +74,9 @@ class AttachmentPreviewLoader {
         onError?.call();
       } else if (_network == null) {
         _waitForNetwork(attachment, onComplete, onError);
+      } else if (_pendingResume != null) {
+        scheduleMicrotask(_pendingResume!);
+        _pendingResume = null;
       }
     }
 
@@ -86,8 +90,13 @@ class AttachmentPreviewLoader {
   }
 
   void _waitForNetwork(Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError) {
+    late final StreamSubscription<List<ConnectivityResult>> subscription;
     void resume() {
-      if (_detach != null || _network == null) return;
+      if (_network != subscription) return;
+      if (_detach != null) {
+        _pendingResume = resume;
+        return;
+      }
       final content = _start(attachment, onComplete, onError, false);
       if (content is PlatformFile) {
         dispose();
@@ -95,17 +104,23 @@ class AttachmentPreviewLoader {
       }
     }
 
-    _network = Connectivity().onConnectivityChanged.listen((results) {
+    void networkChanged(List<ConnectivityResult> results) {
       if (AttachmentsService.isWifiOrEthernet(results)) resume();
-    }, onError: AttachmentsSvc._logConnectivityError);
+    }
+
+    subscription =
+        Connectivity().onConnectivityChanged.listen(networkChanged, onError: AttachmentsSvc._logConnectivityError);
+    _network = subscription;
     _policy = ever(SettingsSvc.settings.onlyWifiDownload, (onlyWifi) {
       if (!onlyWifi) resume();
     });
+    unawaited(Connectivity().checkConnectivity().then(networkChanged, onError: AttachmentsSvc._logConnectivityError));
   }
 
   void dispose() {
     _detach?.call();
     _detach = null;
+    _pendingResume = null;
     _network?.cancel();
     _network = null;
     _policy?.dispose();

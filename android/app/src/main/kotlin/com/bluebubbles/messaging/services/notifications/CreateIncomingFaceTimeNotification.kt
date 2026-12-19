@@ -78,15 +78,7 @@ class CreateIncomingFaceTimeNotification: MethodCallHandlerImpl() {
             .setShowsUserInterface(false)
             .build()
 
-        // Create intent for declining the facetime
-        val declineIntent = PendingIntent.getBroadcast(
-            context,
-            notificationId + Constants.pendingIntentDeclineFaceTimeOffset,
-            Intent(context, InternalIntentReceiver::class.java).setType("DeleteNotification")
-                .putExtra("notificationId", notificationId)
-                .putExtra("tag", Constants.newFaceTimeNotificationTag),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val declineIntent = ignorePendingIntent(context, notificationId)
         val declineAction = NotificationCompat.Action.Builder(0, "Ignore", declineIntent)
             .setShowsUserInterface(false)
             .build()
@@ -118,4 +110,16 @@ class CreateIncomingFaceTimeNotification: MethodCallHandlerImpl() {
         notificationManager.notify(Constants.newFaceTimeNotificationTag, notificationId, notificationBuilder.build())
         result.success(null)
     }
+
+    private fun ignorePendingIntent(context: Context, notificationId: Int) =
+        PendingIntent.getBroadcast(
+            context,
+            notificationId + Constants.pendingIntentDeclineFaceTimeOffset,
+            Intent(context, InternalIntentReceiver::class.java)
+                .setAction("com.bluebubbles.messaging.IGNORE_FACETIME")
+                .setType("DeleteNotification")
+                .putExtra("notificationId", notificationId)
+                .putExtra("tag", Constants.newFaceTimeNotificationTag),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
 }

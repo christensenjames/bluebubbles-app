@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/backend/settings/settings_service.dart';
 import 'package:bluebubbles/services/network/firebase/firebase_database_service.dart';
+import 'package:bluebubbles/services/network/http_service.dart';
 import 'package:firebase_dart/firebase_dart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -17,6 +18,23 @@ class _Lookup extends FirebaseDatabaseService {
     final result = Completer<String?>();
     reads.add((app, result));
     return result.future;
+  }
+}
+
+class _PausedSettings extends Settings {
+  final saving = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<Settings> saveOneAsync(String key) => saveManyAsync([key]);
+
+  @override
+  Future<Settings> saveManyAsync(List<String> keys) async {
+    if (keys.contains('serverCertificateFingerprint')) {
+      saving.complete();
+      await resume.future;
+    }
+    return this;
   }
 }
 
@@ -84,5 +102,39 @@ void main() {
     expect(await second, isNull);
     expect(settings.serverAddress.value, 'https://manual.example');
     expect(settings.serverCertificateFingerprint.value, 'pinned');
+  });
+
+  test('switching servers during discovery persistence preserves the selected address and trust', () async {
+    final settings = _PausedSettings()
+      ..finishedSetup.value = true
+      ..serverAddress.value = 'https://first.example'
+      ..serverCertificateFingerprint.value = 'first-pin';
+    GetIt.I.registerSingleton<SettingsService>(SettingsService()
+      ..settings = settings
+      ..fcmData = FCMData(
+        projectID: 'original',
+        applicationID: 'app',
+        apiKey: 'key',
+        storageBucket: 'bucket',
+        clientID: 'id',
+        firebaseURL: 'https://original.firebaseio.com',
+      ));
+    GetIt.I.registerSingleton<HttpService>(HttpService());
+    addTearDown(() => GetIt.I.unregister<HttpService>());
+
+    final read = service.reads.stream.first;
+    final lookup = service.fetchNewUrl(restartSocket: false);
+    final (_, result) = await read.timeout(const Duration(seconds: 5));
+    result.complete('https://discovered.example');
+    await settings.saving.future.timeout(const Duration(seconds: 5));
+    expect(settings.serverAddress.value, 'https://discovered.example');
+    expect(settings.serverCertificateFingerprint.value, isEmpty);
+
+    settings.serverAddress.value = 'https://manual.example';
+    settings.serverCertificateFingerprint.value = 'manual-pin';
+    settings.resume.complete();
+    expect(await lookup, isNull);
+    expect(settings.serverAddress.value, 'https://manual.example');
+    expect(settings.serverCertificateFingerprint.value, 'manual-pin');
   });
 }

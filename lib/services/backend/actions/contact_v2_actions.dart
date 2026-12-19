@@ -17,6 +17,8 @@ import 'package:path/path.dart' as p;
 class PhoneHandleIndex {
   final _byNumber = <String, List<Handle>>{};
   final _internationalByLocal = <String, String?>{};
+  final _contactByLocal = <String, String?>{};
+  final _contactKeys = <String, (String, List<String>)>{};
 
   static (String, PhoneNumber?) _indexKey(String number, [String? country]) {
     final international = number.startsWith('+') || number.startsWith('00');
@@ -63,12 +65,28 @@ class PhoneHandleIndex {
     }
   }
 
-  Iterable<Handle> matches(String normalized) sync* {
+  (String, List<String>)? addContactNumber(String normalized) {
+    if (!normalized.startsWith('+') && !normalized.startsWith('00')) return null;
+    return _contactKeys.putIfAbsent(normalized, () => _indexContact(normalized));
+  }
+
+  (String, List<String>) _indexContact(String normalized) {
     final (number, parsed) = _indexKey(normalized);
+    if (!number.startsWith('+')) return (number, const []);
+    final locals = _localForms(number, parsed).where(_byNumber.containsKey).toList();
+    for (final local in locals) {
+      _contactByLocal.update(local, (previous) => previous == number ? number : null, ifAbsent: () => number);
+    }
+    return (number, locals);
+  }
+
+  Iterable<Handle> matches(String normalized) sync* {
+    final contact = addContactNumber(normalized);
+    final number = contact?.$1 ?? normalized;
     yield* _byNumber[number] ?? const <Handle>[];
     if (number.startsWith('+')) {
-      for (final local in _localForms(number, parsed)) {
-        yield* _byNumber[local] ?? const <Handle>[];
+      for (final local in contact!.$2) {
+        if (_contactByLocal[local] == number) yield* _byNumber[local]!;
       }
     } else {
       final international = _internationalByLocal[number];
@@ -251,9 +269,9 @@ class ContactV2Actions {
           }
         }
 
-        final syncedContactIds = <String>{};
+        final contacts = <(Object, Set<String>)>[];
         for (final rawContact in [...deviceContacts, ...networkContacts]) {
-          // Normalize addresses
+          if (rawContact is fc.Contact && (rawContact.id == null || rawContact.displayName == null)) continue;
           final normalizedAddresses = <String>{};
 
           // Different data objects for desktop/mobile
@@ -263,6 +281,7 @@ class ContactV2Actions {
               final normalized = ContactV2.normalizePhoneNumber(phone.number);
               if (normalized.isNotEmpty) {
                 normalizedAddresses.add(normalized);
+                phoneHandles.addContactNumber(normalized);
               }
             }
 
@@ -279,6 +298,7 @@ class ContactV2Actions {
               final normalized = ContactV2.normalizePhoneNumber(phone.number);
               if (normalized.isNotEmpty) {
                 normalizedAddresses.add(normalized);
+                phoneHandles.addContactNumber(normalized);
               }
             }
 
@@ -291,8 +311,11 @@ class ContactV2Actions {
             }
           }
 
-          if (normalizedAddresses.isEmpty) continue;
+          if (normalizedAddresses.isNotEmpty) contacts.add((rawContact, normalizedAddresses));
+        }
 
+        final syncedContactIds = <String>{};
+        for (final (rawContact, normalizedAddresses) in contacts) {
           String contactId = "";
           String displayName = "";
           String? firstName, lastName, middleName, namePrefix, nameSuffix, nickname, company;
@@ -300,11 +323,6 @@ class ContactV2Actions {
           List<ContactEmail> contactEmails = [];
 
           if (rawContact is fc.Contact) {
-            if (rawContact.id == null || rawContact.displayName == null) {
-              // Skip contacts without ID or display name
-              continue;
-            }
-
             contactId = rawContact.id!;
             displayName = rawContact.displayName!;
 
