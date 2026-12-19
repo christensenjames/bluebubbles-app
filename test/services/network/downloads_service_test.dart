@@ -407,7 +407,100 @@ void main() {
       expect(errors, 1);
     });
 
+    test('Wi-Fi only leaves a cellular conversation attachment available for a manual download', () async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final messages = MessagesService('chat-guid');
+      messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
+      await messages.loadAttachmentContent('message-guid', rig.attachment);
+      expect(rig.service.downloaders, isEmpty);
+      expect(rig.requests, isEmpty);
+
+      messages.startAttachmentDownload('message-guid', rig.attachment);
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isTrue);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.service.downloaders.isEmpty);
+    });
+
+    test('a conversation download that loses Wi-Fi before the request releases its slot', () async {
+      var checks = 0;
+      final rig = _Rig(checkConnectivity: () async => [checks++ == 0 ? ConnectivityResult.wifi : ConnectivityResult.mobile]);
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final messages = MessagesService('chat-guid');
+      messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
+      await messages.loadAttachmentContent('message-guid', rig.attachment);
+      await rig.until(() => rig.service.downloaders.isEmpty || rig.requests.isNotEmpty);
+      expect(rig.requests, isEmpty);
+      final state = messages.getAttachmentState('message-guid', rig.attachment.guid!)!;
+      expect(state.activeDownload.value, isNull);
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+    });
+
+    test('forced preview auto-download cannot bypass Wi-Fi only for non-images', () async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.mimeType = 'application/pdf';
+      final controller = AttachmentsSvc.getContent(rig.attachment, autoDownload: true) as AttachmentDownloadController;
+      await rig.until(() => controller.cancelled || rig.requests.isNotEmpty);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.downloaders, isEmpty);
+      expect(rig.saves, isEmpty);
+    });
+
+    test('an explicit request joining the Wi-Fi check can proceed on cellular', () async {
+      final connectivity = Completer<List<ConnectivityResult>>();
+      final rig = _Rig(checkConnectivity: () => connectivity.future);
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final controller = rig.begin();
+      expect(rig.join(), same(controller));
+      connectivity.complete([ConnectivityResult.mobile]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isTrue);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.length == 2);
+    });
+
+    test('a failed Wi-Fi check cancels an automatic PDF download and releases its slot', () async {
+      final rig = _Rig(checkConnectivity: () async => throw Exception('connectivity unavailable'));
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.mimeType = 'application/pdf';
+      final controller = rig.begin();
+      await rig.until(() => rig.service.downloaders.isEmpty || rig.requests.isNotEmpty);
+      expect(controller.cancelled, isTrue);
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+      expect(rig.requests, isEmpty);
+      expect(rig.saves, isEmpty);
+    });
+
+    test('a manual PDF download joining a failed Wi-Fi check still fetches the original', () async {
+      final connectivity = Completer<List<ConnectivityResult>>();
+      final rig = _Rig(checkConnectivity: () => connectivity.future);
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.mimeType = 'application/pdf';
+      final controller = rig.begin();
+      expect(rig.join(), same(controller));
+      connectivity.completeError(Exception('connectivity unavailable'));
+      await rig.until(() => rig.requests.isNotEmpty || rig.service.downloaders.isEmpty);
+      expect(rig.requests.single.original, isTrue);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.length == 2);
+      expect(rig.subscriberCalls, [1, 1]);
+    });
+
     for (final connectivity in [ConnectivityResult.wifi, ConnectivityResult.ethernet]) {
+      test('Wi-Fi only permits automatic conversation downloads over $connectivity', () async {
+        final rig = _Rig(checkConnectivity: () async => [connectivity]);
+        SettingsSvc.settings.onlyWifiDownload.value = true;
+        final messages = MessagesService('chat-guid');
+        messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
+        await messages.loadAttachmentContent('message-guid', rig.attachment);
+        await rig.until(() => rig.requests.isNotEmpty);
+        expect(rig.requests.single.original, isFalse);
+        await rig.requests.single.finish();
+        await rig.until(() => rig.service.downloaders.isEmpty);
+      });
+
       test('automatic download on $connectivity is not resized', () async {
         final rig = _Rig(checkConnectivity: () async => [connectivity]);
         final controller = rig.begin();

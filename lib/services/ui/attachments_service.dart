@@ -59,8 +59,7 @@ class AttachmentsService extends GetxService {
       Logger.warn('Connectivity check failed', error: error, tag: 'AttachmentsService');
 
   void _handleConnectivityChange(List<ConnectivityResult> results) {
-    final isUnmetered =
-        results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet);
+    final isUnmetered = isWifiOrEthernet(results);
     if (isUnmetered && !_wasOnUnmeteredNetwork) _upgradeLowResAttachments();
     _wasOnUnmeteredNetwork = isUnmetered;
   }
@@ -573,6 +572,9 @@ class AttachmentsService extends GetxService {
     }
   }
 
+  static bool isWifiOrEthernet(List<ConnectivityResult> results) =>
+      results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet);
+
   /// Whether auto-download is allowed by settings (and optional storage permission).
   ///
   /// [requestStoragePermission] is for in-conversation downloads. The pin-grid
@@ -582,16 +584,13 @@ class AttachmentsService extends GetxService {
       final canSave = (await Permission.storage.request()).isGranted;
       if (!canSave) return false;
     }
-    if (!SettingsSvc.settings.autoDownload.value) {
+    if (!SettingsSvc.settings.autoDownload.value) return false;
+    if (!SettingsSvc.settings.onlyWifiDownload.value) return true;
+    try {
+      return isWifiOrEthernet(await Connectivity().checkConnectivity());
+    } catch (error) {
+      _logConnectivityError(error);
       return false;
-    } else {
-      if (!SettingsSvc.settings.onlyWifiDownload.value) {
-        return true;
-      } else {
-        List<ConnectivityResult> status = await (Connectivity().checkConnectivity());
-        // The setting is about sparing mobile data; a wired desktop reports ethernet, not wifi.
-        return status.contains(ConnectivityResult.wifi) || status.contains(ConnectivityResult.ethernet);
-      }
     }
   }
 
