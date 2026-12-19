@@ -100,11 +100,11 @@ class ChatInterface {
   static Future<void> deleteChat({
     required int chatId,
     required String attachmentsPath,
-    List<int> handleIds = const [],
+    bool deleteHandles = false,
   }) async {
     final data = {
       'chatId': chatId,
-      'handleIds': handleIds,
+      'deleteHandles': deleteHandles,
       'attachmentsPath': attachmentsPath,
     };
 
