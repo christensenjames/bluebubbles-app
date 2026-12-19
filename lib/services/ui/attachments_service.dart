@@ -41,6 +41,93 @@ class AttachmentWithProgress {
   AttachmentWithProgress(this.file, this.progress);
 }
 
+/// A card can outlive the network that prevented its preview from downloading.
+class AttachmentPreviewLoader {
+  StreamSubscription<List<ConnectivityResult>>? _network;
+  Worker? _policy;
+  void Function()? _detach;
+  void Function()? _pendingResume;
+
+  Object? load(Attachment attachment, {
+    required void Function(PlatformFile) onComplete,
+    void Function()? onError,
+    bool explicit = false,
+  }) {
+    dispose();
+    return _start(attachment, onComplete, onError, explicit);
+  }
+
+  Object? _start(Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError, bool explicit) {
+    final content = AttachmentsSvc.getContent(attachment, autoDownload: true, isExplicitDownload: explicit);
+    if (content is! AttachmentDownloadController) return content;
+
+    void complete(PlatformFile file) {
+      _detach = null;
+      dispose();
+      onComplete(file);
+    }
+
+    void failed() {
+      _detach = null;
+      if (!content.blockedByNetwork) {
+        dispose();
+        onError?.call();
+      } else if (_network == null) {
+        _waitForNetwork(attachment, onComplete, onError);
+      } else if (_pendingResume != null) {
+        scheduleMicrotask(_pendingResume!);
+        _pendingResume = null;
+      }
+    }
+
+    content.completeFuncs.add(complete);
+    content.errorFuncs.add(failed);
+    _detach = () {
+      content.current.completeFuncs.remove(complete);
+      content.current.errorFuncs.remove(failed);
+    };
+    return attachment;
+  }
+
+  void _waitForNetwork(Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError) {
+    late final StreamSubscription<List<ConnectivityResult>> subscription;
+    void resume() {
+      if (_network != subscription) return;
+      if (_detach != null) {
+        _pendingResume = resume;
+        return;
+      }
+      final content = _start(attachment, onComplete, onError, false);
+      if (content is PlatformFile) {
+        dispose();
+        onComplete(content);
+      }
+    }
+
+    void networkChanged(List<ConnectivityResult> results) {
+      if (AttachmentsService.isWifiOrEthernet(results)) resume();
+    }
+
+    subscription =
+        Connectivity().onConnectivityChanged.listen(networkChanged, onError: AttachmentsSvc._logConnectivityError);
+    _network = subscription;
+    _policy = ever(SettingsSvc.settings.onlyWifiDownload, (onlyWifi) {
+      if (!onlyWifi) resume();
+    });
+    unawaited(Connectivity().checkConnectivity().then(networkChanged, onError: AttachmentsSvc._logConnectivityError));
+  }
+
+  void dispose() {
+    _detach?.call();
+    _detach = null;
+    _pendingResume = null;
+    _network?.cancel();
+    _network = null;
+    _policy?.dispose();
+    _policy = null;
+  }
+}
+
 class AttachmentsService extends GetxService {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   bool _wasOnUnmeteredNetwork = false;
@@ -59,8 +146,7 @@ class AttachmentsService extends GetxService {
       Logger.warn('Connectivity check failed', error: error, tag: 'AttachmentsService');
 
   void _handleConnectivityChange(List<ConnectivityResult> results) {
-    final isUnmetered =
-        results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet);
+    final isUnmetered = isWifiOrEthernet(results);
     if (isUnmetered && !_wasOnUnmeteredNetwork) _upgradeLowResAttachments();
     _wasOnUnmeteredNetwork = isUnmetered;
   }
@@ -573,6 +659,9 @@ class AttachmentsService extends GetxService {
     }
   }
 
+  static bool isWifiOrEthernet(List<ConnectivityResult> results) =>
+      results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet);
+
   /// Whether auto-download is allowed by settings (and optional storage permission).
   ///
   /// [requestStoragePermission] is for in-conversation downloads. The pin-grid
@@ -582,16 +671,13 @@ class AttachmentsService extends GetxService {
       final canSave = (await Permission.storage.request()).isGranted;
       if (!canSave) return false;
     }
-    if (!SettingsSvc.settings.autoDownload.value) {
+    if (!SettingsSvc.settings.autoDownload.value) return false;
+    if (!SettingsSvc.settings.onlyWifiDownload.value) return true;
+    try {
+      return isWifiOrEthernet(await Connectivity().checkConnectivity());
+    } catch (error) {
+      _logConnectivityError(error);
       return false;
-    } else {
-      if (!SettingsSvc.settings.onlyWifiDownload.value) {
-        return true;
-      } else {
-        List<ConnectivityResult> status = await (Connectivity().checkConnectivity());
-        // The setting is about sparing mobile data; a wired desktop reports ethernet, not wifi.
-        return status.contains(ConnectivityResult.wifi) || status.contains(ConnectivityResult.ethernet);
-      }
     }
   }
 

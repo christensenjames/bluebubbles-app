@@ -26,6 +26,13 @@ class _UnsupportedInteractiveState extends State<UnsupportedInteractive>
   dynamic get file => File(content.path!);
 
   dynamic content;
+  final _preview = AttachmentPreviewLoader();
+
+  @override
+  void dispose() {
+    _preview.dispose();
+    super.dispose();
+  }
 
   String getAppName(Message message) {
     final balloonBundleId = message.balloonBundleId;
@@ -60,10 +67,10 @@ class _UnsupportedInteractiveState extends State<UnsupportedInteractive>
     final message = MessageStateScope.messageOf(context);
     if (content == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || content != null) return;
         final attachment = MessageStateScope.messageOf(context).dbAttachments.firstOrNull;
         if (attachment != null) {
-          content = AttachmentsSvc.getContent(attachment, autoDownload: true, onComplete: (file) {
+          content = _preview.load(attachment, onComplete: (file) {
             if (mounted) {
               setState(() {
                 content = file;

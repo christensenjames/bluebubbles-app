@@ -15,7 +15,11 @@ class ChatActions {
     final chatId = data['chatId'] as int;
 
     await MethodChannelSvc.actions.deleteNotification(
-        notificationId: chatId, tag: 'new_message', readBefore: data['readBefore'] as int?, keepBubble: true);
+      notificationId: chatId,
+      tag: NotificationsService.NEW_MESSAGE_TAG,
+      readBefore: data['readBefore'] as int?,
+      keepBubble: true,
+    );
   }
 
   static Future<List<String>> markAllChatsRead(dynamic data) async {
@@ -183,7 +187,7 @@ class ChatActions {
   static Future<void> deleteChat(dynamic data) async {
     final chatId = data['chatId'] as int;
     final attachmentsPath = data['attachmentsPath'] as String;
-    final handleIds = (data['handleIds'] as List? ?? []).cast<int>();
+    final deleteHandles = data['deleteHandles'] as bool;
     final purgeGuids = <String>[];
 
     Database.runInTransaction(TxMode.write, () {
@@ -200,8 +204,16 @@ class ChatActions {
 
       Database.attachments.removeMany(attachmentIds);
       Database.messages.removeMany(messageIds);
+      final handleIds = deleteHandles ? Database.chats.get(chatId)?.handles.map((h) => h.id!).toList() : null;
       Database.chats.remove(chatId);
-      if (handleIds.isNotEmpty) Database.handles.removeMany(handleIds);
+      if (handleIds != null && handleIds.isNotEmpty) {
+        // Restorable chats still own their handles, even though they're absent from the live chat list.
+        final shared = (Database.handles.query(Handle_.id.oneOf(handleIds))..backlinkMany(Chat_.handles)).build();
+        final retained = shared.findIds().toSet();
+        shared.close();
+        handleIds.removeWhere(retained.contains);
+        Database.handles.removeMany(handleIds);
+      }
     });
 
     await AttachmentActions.deleteAttachmentDirs(attachmentsPath, purgeGuids);

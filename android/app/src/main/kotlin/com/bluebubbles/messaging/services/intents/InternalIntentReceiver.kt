@@ -19,6 +19,8 @@ import com.bluebubbles.messaging.Constants
 import com.bluebubbles.messaging.services.backend_ui_interop.DartWorkManager
 import com.bluebubbles.messaging.services.network.HttpService
 import com.bluebubbles.messaging.services.notifications.DeleteNotificationHandler
+import com.bluebubbles.messaging.services.notifications.NotificationTarget
+import com.bluebubbles.messaging.services.notifications.findNotification
 import com.bluebubbles.messaging.utils.PersistentLog
 import com.bluebubbles.messaging.utils.Utils
 import java.io.BufferedInputStream
@@ -37,29 +39,11 @@ class InternalIntentReceiver: BroadcastReceiver() {
         when (intent.type) {
             "DeleteNotification" -> {
                 val notificationId: Int = intent.getIntExtra("notificationId", 0)
-                val tag: String? = intent.getStringExtra("tag")
-                DeleteNotificationHandler().deleteNotification(context, notificationId, tag)
+                // Older FaceTime Ignore intents were the only delete actions without a tag.
+                val tag = intent.getStringExtra("tag") ?: Constants.newFaceTimeNotificationTag
+                DeleteNotificationHandler().deleteNotification(context, NotificationTarget(notificationId, tag))
             }
-            "MarkChatRead" -> {
-                val notificationId: Int = intent.getIntExtra("notificationId", 0)
-                val chatGuid: String? = intent.getStringExtra("chatGuid")
-                val tag: String? = intent.getStringExtra("tag")
-                val notificationManager = context.getSystemService(NotificationManager::class.java)
-                val chatNotification = notificationManager.activeNotifications.lastOrNull { it.id == notificationId }
-                DeleteNotificationHandler().deleteNotification(context, notificationId, tag, keepBubble = true)
-                DartWorkManager.createWorker(context, intent.type!!, hashMapOf("chatGuid" to chatGuid)) { succeeded ->
-                    if (succeeded || chatNotification == null) return@createWorker
-                    // A newer message re-posted the chat's notification; it already tells the user the chat is unread.
-                    if (notificationManager.activeNotifications.any {
-                            it.id == notificationId && !it.notification.extras.getBoolean(DeleteNotificationHandler.readHiddenExtra)
-                        }) return@createWorker
-                    PersistentLog.w(context, Constants.logTag, "Mark as read failed for chat $chatGuid, restoring notification $notificationId")
-                    val builder = Notification.Builder.recoverBuilder(context, chatNotification.notification)
-                    builder.setOnlyAlertOnce(true)
-                    builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-                    notificationManager.notify(chatNotification.tag, notificationId, builder.build())
-                }
-            }
+            "MarkChatRead" -> markChatRead(context, intent)
             "ReplyChat" -> {
                 val notificationId: Int = intent.getIntExtra("notificationId", 0)
                 val chatGuid: String? = intent.getStringExtra("chatGuid")
@@ -70,7 +54,7 @@ class InternalIntentReceiver: BroadcastReceiver() {
                     val notificationManager = context.getSystemService(NotificationManager::class.java)
                     // this is used to copy the style, since the notification already exists
                     PersistentLog.d(context, Constants.logTag, "Fetching existing notification values")
-                    val chatNotification = notificationManager.activeNotifications.lastOrNull { it.id == notificationId }
+                    val chatNotification = notificationManager.findNotification(NotificationTarget(notificationId))
                     if (chatNotification == null) {
                         PersistentLog.e(context, Constants.logTag, "Could not find notification with ID $notificationId")
                         return@createWorker
@@ -115,9 +99,6 @@ class InternalIntentReceiver: BroadcastReceiver() {
                             e.printStackTrace()
                         }
                     }
-                    // Render the reply as undelivered when the Dart work did not succeed.
-                    // Showing it as a normal sent message would tell the user their reply
-                    // went through when it never left the device — silent message loss.
                     messagingStyle.addMessage(Notification.MessagingStyle.Message(
                         if (succeeded) replyText else "⚠ Not sent: $replyText",
                         System.currentTimeMillis(),
@@ -137,7 +118,6 @@ class InternalIntentReceiver: BroadcastReceiver() {
                 val messageGuid: String? = intent.getStringExtra("messageGuid")
                 val messageText: String? = intent.getStringExtra("messageText")
                 val reactionType: String = intent.getStringExtra("reactionType") ?: "like"
-                val tag: String? = intent.getStringExtra("tag")
                 val channelId: String? = intent.getStringExtra("channelId")
                 val reactionSent: Boolean = intent.getBooleanExtra("reactionSent", false)
                 
@@ -156,7 +136,6 @@ class InternalIntentReceiver: BroadcastReceiver() {
                     reactionType, 
                     reactionSent,
                     channelId,
-                    tag,
                     buttonText = "Sending..."
                 )
                 
@@ -182,8 +161,7 @@ class InternalIntentReceiver: BroadcastReceiver() {
                             messageText, 
                             reactionType, 
                             !reactionSent,
-                            channelId,
-                            tag
+                            channelId
                         )
                     },
                     onError = { error ->
@@ -199,7 +177,6 @@ class InternalIntentReceiver: BroadcastReceiver() {
                             reactionType, 
                             reactionSent,
                             channelId,
-                            tag,
                             buttonText = "Error - Retry"
                         )
                     }
@@ -217,6 +194,27 @@ class InternalIntentReceiver: BroadcastReceiver() {
         }
     }
 
+    private fun markChatRead(context: Context, intent: Intent) {
+        val target = NotificationTarget(intent.getIntExtra("notificationId", 0))
+        val chatGuid = intent.getStringExtra("chatGuid")
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val original = manager.findNotification(target)
+        DeleteNotificationHandler().deleteNotification(context, target, keepBubble = true)
+        DartWorkManager.createWorker(context, intent.type!!, hashMapOf("chatGuid" to chatGuid)) { succeeded ->
+            if (succeeded || original == null) return@createWorker
+            // A newer message already tells the user the chat is unread.
+            val current = manager.findNotification(target)
+            if (current != null && !current.notification.extras.getBoolean(DeleteNotificationHandler.readHiddenExtra)) {
+                return@createWorker
+            }
+            PersistentLog.w(context, Constants.logTag, "Mark as read failed for chat $chatGuid, restoring notification ${target.id}")
+            val builder = Notification.Builder.recoverBuilder(context, original.notification)
+            builder.setOnlyAlertOnce(true)
+            builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            manager.notify(target.tag, target.id, builder.build())
+        }
+    }
+
     private fun updateReactionButton(
         context: Context,
         notificationId: Int,
@@ -226,15 +224,12 @@ class InternalIntentReceiver: BroadcastReceiver() {
         reactionType: String,
         reactionSent: Boolean,
         channelId: String?,
-        tag: String?,
         buttonText: String? = null
     ) {
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         
-        // Get the existing notification
-        val existingNotification = notificationManager.activeNotifications.firstOrNull { 
-            it.id == notificationId && it.tag == tag 
-        } ?: return
+        val target = NotificationTarget(notificationId, messageGuid = messageGuid)
+        val existingNotification = notificationManager.findNotification(target) ?: return
         
         // Rebuild the notification with updated action
         val oldBuilder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -248,7 +243,7 @@ class InternalIntentReceiver: BroadcastReceiver() {
         extras.putString("chatGuid", chatGuid)
         extras.putString("messageGuid", messageGuid)
         extras.putString("channelId", channelId)
-        extras.putString("tag", tag)
+        extras.putString("tag", target.tag)
         extras.putBoolean("reactionSent", reactionSent)
         
         // Create the updated reaction intent
@@ -337,6 +332,6 @@ class InternalIntentReceiver: BroadcastReceiver() {
         
         // Post the updated notification
         oldBuilder.setOnlyAlertOnce(true)
-        notificationManager.notify(tag, notificationId, oldBuilder.build())
+        notificationManager.notify(target.tag, notificationId, oldBuilder.build())
     }
 }

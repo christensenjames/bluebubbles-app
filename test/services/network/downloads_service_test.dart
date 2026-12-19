@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show IOOverrides;
 
 import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/env.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/reaction/sticker_tapback_image.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/attachment/sticker_holder.dart';
 import 'package:bluebubbles/app/state/chat_state.dart';
 import 'package:bluebubbles/app/state/message_state.dart';
+import 'package:bluebubbles/app/state/message_state_scope.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/helpers/types/constants.dart';
 import 'package:bluebubbles/services/backend/actions/attachment_actions.dart';
@@ -14,6 +19,8 @@ import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart'
+    show Icons, MaterialApp, Center, SizedBox, ValueKey, Size, RawImage, Image, FileImage;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
 import 'package:get_it/get_it.dart';
@@ -93,6 +100,25 @@ void main() {
       expect(rig.requests.single.maxSize, 1280);
       await rig.requests.single.finish();
       await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('failed connectivity check still downloads an automatic image when Wi-Fi only is off', () async {
+      final rig = _Rig(checkConnectivity: () async => throw Exception('connectivity unavailable'));
+      final controller = rig.begin();
+      await rig.until(() => rig.requests.isNotEmpty || controller.cancelled);
+      expect(rig.requests, hasLength(1));
+      expect(rig.requests.single.maxSize, isNull);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('failed connectivity check blocks an automatic image when Wi-Fi only is on', () async {
+      final rig = _Rig(checkConnectivity: () async => throw Exception('connectivity unavailable'));
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final controller = rig.begin();
+      await rig.until(() => controller.cancelled);
+      expect(controller.blockedByNetwork, isTrue);
+      expect(rig.requests, isEmpty);
     });
 
     test('promotion before sizing issues one full-size request and one completion', () async {
@@ -407,7 +433,343 @@ void main() {
       expect(errors, 1);
     });
 
+    test('Wi-Fi only leaves a cellular conversation attachment available for a manual download', () async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final messages = MessagesService('chat-guid');
+      messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
+      await messages.loadAttachmentContent('message-guid', rig.attachment);
+      expect(rig.service.downloaders, isEmpty);
+      expect(rig.requests, isEmpty);
+
+      messages.startAttachmentDownload('message-guid', rig.attachment);
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isTrue);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.service.downloaders.isEmpty);
+    });
+
+    test('a conversation download that loses Wi-Fi before the request releases its slot', () async {
+      var checks = 0;
+      final rig = _Rig(checkConnectivity: () async => [checks++ == 0 ? ConnectivityResult.wifi : ConnectivityResult.mobile]);
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final messages = MessagesService('chat-guid');
+      messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
+      await messages.loadAttachmentContent('message-guid', rig.attachment);
+      await rig.until(() => rig.service.downloaders.isEmpty || rig.requests.isNotEmpty);
+      expect(rig.requests, isEmpty);
+      final state = messages.getAttachmentState('message-guid', rig.attachment.guid!)!;
+      expect(state.activeDownload.value, isNull);
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+    });
+
+    testWidgets('tapping a blocked sticker requests the original on cellular', (tester) async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      await IOOverrides.runZoned(() async {
+        await tester.pumpWidget(MaterialApp(home: Center(child: StickerTapbackImage(attachment: rig.attachment))));
+        await tester.pump();
+        expect(rig.requests, isEmpty);
+        await tester.tap(find.byIcon(Icons.download_outlined));
+        await tester.pump();
+        expect(rig.requests.single.original, isTrue);
+        rig.service.clearControllerForGuid(rig.attachment.guid!);
+        rig.requests.single.response.completeError(Exception('cancel test request'));
+        await tester.pump();
+      }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+    });
+
+    testWidgets('a placed sticker measures and draws its converted sibling without the original', (tester) async {
+      final rig = _Rig();
+      final attachment = rig.attachment
+        ..id = 1
+        ..mimeType = 'image/heic-sequence'
+        ..transferName = 'sticker.heic'
+        ..stickerPlacement = {
+          'xScalar': 0.5,
+          'yScalar': 0.5,
+          'scale': 1.0,
+          'rotation': 0.0,
+          'parentPreviewWidth': 100.0,
+        };
+      final converted = File(attachment.convertedPath);
+      converted.parent.createSync(recursive: true);
+      converted.writeAsBytesSync(base64Decode(_pixelPng));
+      final message = Message(guid: 'sticker-message')..dbAttachments.add(attachment);
+      final state = MessageState(Message(guid: 'parent'));
+      await tester.pumpWidget(MaterialApp(
+        home: MessageStateScope(
+          messageState: state,
+          child: StickerHolder(stickerMessages: [message], controller: _FakeConversationController(), placed: true),
+        ),
+      ));
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (state.stickerSizes.isEmpty && DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+        await tester.pump();
+      }
+      final provider = tester.widget<Image>(find.byType(Image)).image as FileImage;
+      expect(provider.file.path, converted.path);
+      expect(state.stickerSizes[attachment.guid], const Size(1, 1));
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
+      expect(rig.requests, isEmpty);
+    });
+
+    testWidgets('a placed sticker resumes on Wi-Fi and becomes visible', (tester) async {
+      var network = ConnectivityResult.mobile;
+      final rig = _Rig(checkConnectivity: () async => [network]);
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.stickerPlacement = {
+        'xScalar': 0.5,
+        'yScalar': 0.5,
+        'scale': 1.0,
+        'rotation': 0.0,
+        'parentPreviewWidth': 100.0,
+      };
+      final stickerId = Database.attachments.put(rig.attachment);
+      final message = Message(guid: 'sticker-message')..dbAttachments.add(rig.attachment);
+      await IOOverrides.runZoned(() async {
+        await tester.pumpWidget(MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 100,
+              height: 100,
+              child: StickerHolder(stickerMessages: [message], controller: _FakeConversationController(), placed: true),
+            ),
+          ),
+        ));
+        await tester.pump();
+      }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+      await tester.runAsync(() => rig.until(() => changes.hasListener));
+      expect(rig.requests, isEmpty);
+      network = ConnectivityResult.wifi;
+      changes.add([network]);
+      await tester.runAsync(() async {
+        await rig.until(() => rig.requests.isNotEmpty);
+        await rig.requests.single.finish(bytes: base64Decode(_pixelPng));
+      });
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (rig.service.downloaders.isNotEmpty && DateTime.now().isBefore(deadline)) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+      }
+      expect(rig.service.downloaders, isEmpty);
+      await tester.pump();
+      expect(find.byKey(ValueKey(stickerId)), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      expect(changes.hasListener, isFalse);
+    });
+
+    testWidgets('removing a blocked placed sticker stops its pending retry', (tester) async {
+      final rig = _Rig();
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment
+        ..id = 1
+        ..stickerPlacement = {
+          'xScalar': 0.5,
+          'yScalar': 0.5,
+          'scale': 1.0,
+          'rotation': 0.0,
+          'parentPreviewWidth': 100.0,
+        };
+      final message = Message(guid: 'sticker-message')..dbAttachments.add(rig.attachment);
+      final controller = _FakeConversationController();
+      await IOOverrides.runZoned(() async {
+        await tester.pumpWidget(MaterialApp(
+          home: StickerHolder(stickerMessages: [message], controller: controller, placed: true),
+        ));
+        await tester.pump();
+      }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+      await tester.runAsync(() => rig.until(() => changes.hasListener));
+      await tester.pumpWidget(MaterialApp(
+        home: StickerHolder(stickerMessages: const [], controller: controller, placed: true),
+      ));
+      expect(changes.hasListener, isFalse);
+      SettingsSvc.settings.onlyWifiDownload.value = false;
+      await tester.pump();
+      expect(rig.requests, isEmpty);
+    });
+
+    test('a blocked card resumes on Ethernet without retaining its canceled download', () async {
+      var network = ConnectivityResult.mobile;
+      final rig = _Rig(checkConnectivity: () async => [network]);
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      final pending = preview.load(rig.attachment, onComplete: rig.completions.add);
+      expect(pending, isNot(isA<AttachmentDownloadController>()));
+      await rig.until(() => changes.hasListener);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.downloaders, isEmpty);
+      network = ConnectivityResult.ethernet;
+      changes.add([network]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isFalse);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.path, rig.attachment.path);
+      expect(changes.hasListener, isFalse);
+    });
+
+    test('a preview recovers when Wi-Fi arrives before the initial mobile probe returns', () async {
+      final probe = Completer<List<ConnectivityResult>>();
+      final started = Completer<void>();
+      final rig = _Rig(checkConnectivity: () {
+        if (started.isCompleted) return Future.value([ConnectivityResult.wifi]);
+        started.complete();
+        return probe.future;
+      });
+      final changes = StreamController<List<ConnectivityResult>>.broadcast(sync: true);
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await started.future;
+      changes.add([ConnectivityResult.wifi]);
+      probe.complete([ConnectivityResult.mobile]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.path, rig.attachment.path);
+      expect(changes.hasListener, isFalse);
+    });
+
+    test('a preview remembers an Ethernet handoff while a Wi-Fi retry is still checking connectivity', () async {
+      final retry = Completer<List<ConnectivityResult>>();
+      var network = ConnectivityResult.mobile;
+      final started = Completer<void>();
+      final rig = _Rig(checkConnectivity: () {
+        if (network != ConnectivityResult.wifi) return Future.value([network]);
+        started.complete();
+        return retry.future;
+      });
+      final changes = StreamController<List<ConnectivityResult>>.broadcast(sync: true);
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await rig.until(() => changes.hasListener);
+      network = ConnectivityResult.wifi;
+      changes.add([network]);
+      await started.future;
+      network = ConnectivityResult.ethernet;
+      changes.add([network]);
+      retry.complete([ConnectivityResult.mobile]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.path, rig.attachment.path);
+      expect(changes.hasListener, isFalse);
+    });
+
+    test('turning off Wi-Fi only resumes a waiting preview without a connectivity change', () async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await rig.until(() => rig.service.downloaders.isEmpty);
+      SettingsSvc.settings.onlyWifiDownload.value = false;
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isFalse);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('disposing a waiting card removes its network and policy listeners', () async {
+      final rig = _Rig();
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await rig.until(() => changes.hasListener);
+      preview.dispose();
+      expect(changes.hasListener, isFalse);
+      SettingsSvc.settings.onlyWifiDownload.value = false;
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.downloaders, isEmpty);
+    });
+
+    test('forced preview auto-download cannot bypass Wi-Fi only for non-images', () async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.mimeType = 'application/pdf';
+      final controller = AttachmentsSvc.getContent(rig.attachment, autoDownload: true) as AttachmentDownloadController;
+      await rig.until(() => controller.cancelled || rig.requests.isNotEmpty);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.downloaders, isEmpty);
+      expect(rig.saves, isEmpty);
+    });
+
+    test('an explicit request joining the Wi-Fi check can proceed on cellular', () async {
+      final connectivity = Completer<List<ConnectivityResult>>();
+      final rig = _Rig(checkConnectivity: () => connectivity.future);
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final controller = rig.begin();
+      expect(rig.join(), same(controller));
+      connectivity.complete([ConnectivityResult.mobile]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isTrue);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.length == 2);
+    });
+
+    test('a failed Wi-Fi check cancels an automatic PDF download and releases its slot', () async {
+      final rig = _Rig(checkConnectivity: () async => throw Exception('connectivity unavailable'));
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.mimeType = 'application/pdf';
+      final controller = rig.begin();
+      await rig.until(() => rig.service.downloaders.isEmpty || rig.requests.isNotEmpty);
+      expect(controller.cancelled, isTrue);
+      expect(rig.service.getController(rig.attachment.guid), isNull);
+      expect(rig.requests, isEmpty);
+      expect(rig.saves, isEmpty);
+    });
+
+    test('a manual PDF download joining a failed Wi-Fi check still fetches the original', () async {
+      final connectivity = Completer<List<ConnectivityResult>>();
+      final rig = _Rig(checkConnectivity: () => connectivity.future);
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.mimeType = 'application/pdf';
+      final controller = rig.begin();
+      expect(rig.join(), same(controller));
+      connectivity.completeError(Exception('connectivity unavailable'));
+      await rig.until(() => rig.requests.isNotEmpty || rig.service.downloaders.isEmpty);
+      expect(rig.requests.single.original, isTrue);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.length == 2);
+      expect(rig.subscriberCalls, [1, 1]);
+    });
+
     for (final connectivity in [ConnectivityResult.wifi, ConnectivityResult.ethernet]) {
+      test('Wi-Fi only permits automatic conversation downloads over $connectivity', () async {
+        final rig = _Rig(checkConnectivity: () async => [connectivity]);
+        SettingsSvc.settings.onlyWifiDownload.value = true;
+        final messages = MessagesService('chat-guid');
+        messages.messageStates['message-guid'] = MessageState(Message(guid: 'message-guid'));
+        await messages.loadAttachmentContent('message-guid', rig.attachment);
+        await rig.until(() => rig.requests.isNotEmpty);
+        expect(rig.requests.single.original, isFalse);
+        await rig.requests.single.finish();
+        await rig.until(() => rig.service.downloaders.isEmpty);
+      });
+
       test('automatic download on $connectivity is not resized', () async {
         final rig = _Rig(checkConnectivity: () async => [connectivity]);
         final controller = rig.begin();
@@ -742,6 +1104,7 @@ void main() {
   });
 }
 
+const _pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 const _resizedBytes = 3;
 const _fullBytes = 10;
 
@@ -777,10 +1140,10 @@ class _Request {
   final bool original;
   final Completer<Response> response = Completer<Response>();
 
-  Future<void> finish({bool resized = false}) async {
+  Future<void> finish({bool resized = false, List<int>? bytes}) async {
     final file = File(savePath);
     await file.parent.create(recursive: true);
-    await file.writeAsBytes(List.filled(resized ? _resizedBytes : _fullBytes, 1));
+    await file.writeAsBytes(bytes ?? List.filled(resized ? _resizedBytes : _fullBytes, 1));
     response.complete(Response(
       requestOptions: RequestOptions(path: guid),
       statusCode: 200,
@@ -871,10 +1234,16 @@ class _Rig {
   }
 }
 
+class _FakeConversationController extends Fake implements ConversationViewController {}
+
 class _FakeConnectivity extends ConnectivityPlatform {
   _FakeConnectivity(this._check);
 
   final Future<List<ConnectivityResult>> Function() _check;
+  Stream<List<ConnectivityResult>> changes = const Stream.empty();
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged => changes;
 
   @override
   Future<List<ConnectivityResult>> checkConnectivity() => _check();

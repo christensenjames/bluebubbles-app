@@ -344,6 +344,12 @@ class MessagesService extends GetxController {
 
     attachmentState.updateTransferStateInternal(AttachmentTransferState.downloading);
     attachmentState.updateActiveDownloadInternal(ctrl);
+    ctrl.errorFuncs.add(() {
+      if (ctrl.cancelled && identical(attachmentState.activeDownload.value, ctrl)) {
+        attachmentState.updateActiveDownloadInternal(null);
+        attachmentState.updateTransferStateInternal(AttachmentTransferState.idle);
+      }
+    });
     attachmentState.syncDownloadInternal(ctrl, (PlatformFile file) {
       _onAttachmentDownloadComplete(messageGuid, attachmentGuid, file);
     });
@@ -549,8 +555,12 @@ class MessagesService extends GetxController {
       return;
     }
 
+    // getContent normally starts cache downloads without a storage prompt. Keep that behavior on Wi-Fi.
+    final checkNetwork =
+        !kIsWeb && SettingsSvc.settings.autoDownload.value && SettingsSvc.settings.onlyWifiDownload.value;
     final content = AttachmentsSvc.getContent(
       attachment,
+      autoDownload: checkNetwork ? false : null,
       onComplete: (PlatformFile file) {
         _onAttachmentDownloadComplete(messageGuid, attachment.guid!, file);
       },
@@ -592,7 +602,8 @@ class MessagesService extends GetxController {
       final messageError = struct.getMessage(messageGuid)?.error ?? 0;
       if (messageError != 0) return;
 
-      if (await AttachmentsSvc.canAutoDownload()) {
+      if (await AttachmentsSvc.canAutoDownload(requestStoragePermission: !checkNetwork)) {
+        if (!identical(messageStates[messageGuid], msgState) || attState.transferState.value != ts) return;
         _startAttachmentDownload(messageGuid, content, isExplicitDownload: false);
       }
     }

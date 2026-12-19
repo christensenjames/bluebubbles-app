@@ -99,6 +99,7 @@ class UrlPreviewController {
 
   /// Plugin-payload attachment content (Apple Music and friends).
   final Rxn<Object> content = Rxn<Object>();
+  final _preview = AttachmentPreviewLoader();
 
   /// Metadata fetched from the page, when the server supplied none.
   final Rxn<UrlMetadata> fetchedMetadata = Rxn<UrlMetadata>();
@@ -409,6 +410,7 @@ class UrlPreviewController {
         // permanently. Rolling back makes a failed refresh a no-op instead.
         final previous = _CardSnapshot.capture(this);
 
+        _preview.dispose();
         content.value = null;
         dataOverride.value = null;
         fetchedMetadata.value = null;
@@ -457,6 +459,7 @@ class UrlPreviewController {
 
   void dispose() {
     _disposed = true;
+    _preview.dispose();
     _refreshWorker?.dispose();
     _contactResyncWorker?.dispose();
     imageAnimation.dispose();
@@ -555,7 +558,7 @@ class UrlPreviewController {
     final msg = message;
     if (msg == null) return;
 
-    final hasPluginPayload = await _resolvePluginPayloadAttachment(msg);
+    final hasPluginPayload = await _resolvePluginPayloadAttachment(msg, explicit: force);
 
     // Resolved once and threaded through every branch, so scrolling a chat
     // costs at most one contact lookup per message rather than one per image.
@@ -567,8 +570,8 @@ class UrlPreviewController {
 
       // Whether the payload's artwork is a dead end, not merely late.
       //
-      // On an automatic load the artwork is trusted to arrive: `getContent`
-      // hands back a download controller and calls `onComplete` later, so on
+      // On an automatic load the artwork is trusted to arrive: the preview
+      // loader calls `onComplete` later, so on
       // the first build of a new message it is almost never on hand yet.
       // Treating "not here yet" as "not coming" would fetch the page's
       // og:image for nearly every payload message, and that image then *wins*
@@ -640,7 +643,7 @@ class UrlPreviewController {
 
   /// Checks for a plugin payload attachment (e.g. Apple Music). Returns true
   /// and populates [content] if one is found — callers should stop further work.
-  Future<bool> _resolvePluginPayloadAttachment(Message msg) async {
+  Future<bool> _resolvePluginPayloadAttachment(Message msg, {required bool explicit}) async {
     if (data.imageMetadata?.url != null || data.iconMetadata?.url != null) return false;
 
     final attachment =
@@ -652,7 +655,7 @@ class UrlPreviewController {
     // to download it. That split is exactly the animation rule: a card scrolled
     // into view already has its picture, while one that lands while the user is
     // looking grows in.
-    content.value = AttachmentsSvc.getContent(attachment, autoDownload: true, onComplete: (loaded) {
+    content.value = _preview.load(attachment, explicit: explicit, onComplete: (loaded) {
       if (_disposed) return;
       appleImageFromDisk.value = false;
       content.value = loaded;

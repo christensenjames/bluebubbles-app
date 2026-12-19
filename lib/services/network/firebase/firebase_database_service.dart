@@ -15,6 +15,8 @@ FirebaseDatabaseService fdb = Get.isRegistered<FirebaseDatabaseService>()
     ? Get.find<FirebaseDatabaseService>()
     : Get.put(FirebaseDatabaseService());
 
+typedef _Project = ({String apiKey, String appId, String projectId, String? databaseURL});
+
 class FirebaseDatabaseService extends GetxService {
   @override
   void onInit() {
@@ -66,6 +68,52 @@ class FirebaseDatabaseService extends GetxService {
     return true;
   }
 
+  static final _apps = <_Project, Future<FirebaseApp>>{};
+  static int _nextApp = 0;
+
+  _Project get _project {
+    final data = SettingsSvc.fcmData;
+    return (
+      apiKey: data.apiKey ?? '',
+      appId: data.applicationID ?? '',
+      projectId: data.projectID ?? '',
+      databaseURL: data.firebaseURL,
+    );
+  }
+
+  Future<FirebaseApp> _appFor(_Project project) => _apps.putIfAbsent(project, () => _initializeApp(project));
+
+  Future<FirebaseDatabase> currentDatabase() async => FirebaseDatabase(app: await _appFor(_project));
+
+  Future<FirebaseApp> _initializeApp(_Project project) async {
+    try {
+      return await Firebase.initializeApp(
+        name: 'bluebubbles-${_nextApp++}',
+        options: FirebaseOptions(
+          apiKey: project.apiKey,
+          appId: project.appId,
+          messagingSenderId: '',
+          projectId: project.projectId,
+          databaseURL: project.databaseURL,
+        ),
+      );
+    } catch (_) {
+      _apps.remove(project);
+      rethrow;
+    }
+  }
+
+  Future<String?> readServerUrl(FirebaseApp app) async {
+    if (!isNullOrEmpty(app.options.databaseURL)) {
+      final ref = FirebaseDatabase(app: app).reference().child('config').child('serverUrl');
+      final event = await ref.onValue.first;
+      return event.snapshot.value;
+    }
+    final db = FirebaseFirestore.instanceFor(app: app);
+    final doc = await db.collection("server").doc("config").get();
+    return doc.data()?['serverUrl'];
+  }
+
   /// Fetch the new server URL from the Firebase Database
   ///
   /// The fetched URL is always saved with `force: true`, which restarts the socket
@@ -82,37 +130,18 @@ class FirebaseDatabaseService extends GetxService {
     try {
       String? url;
       Logger.info("Fetching new server URL from Firebase");
-      // Use firebase_dart on web and desktop
+      final project = _project;
+      final address = SettingsSvc.settings.serverAddress.value;
+      bool stillCurrent(String expectedAddress) =>
+          SettingsSvc.settings.finishedSetup.value &&
+          !SettingsSvc.fcmData.isNull &&
+          project == _project &&
+          expectedAddress == SettingsSvc.settings.serverAddress.value;
+
       if (kIsWeb || kIsDesktop) {
-        // Instantiate the FirebaseDatabase, and try to access the serverUrl field
-        final defaultOptions = FirebaseOptions(
-          apiKey: SettingsSvc.fcmData.apiKey ?? '',
-          appId: SettingsSvc.fcmData.applicationID ?? '',
-          messagingSenderId: '',
-          projectId: SettingsSvc.fcmData.projectID ?? '',
-          databaseURL: SettingsSvc.fcmData.firebaseURL,
-        );
-
-        late final FirebaseApp app;
-        if (Firebase.apps.isEmpty) {
-          app = await Firebase.initializeApp(options: defaultOptions);
-        } else {
-          app = Firebase.apps.first;
-        }
-
-        if (!isNullOrEmpty(SettingsSvc.fcmData.firebaseURL)) {
-          final FirebaseDatabase db = FirebaseDatabase(app: app);
-          final DatabaseReference ref = db.reference().child('config').child('serverUrl');
-
-          final Event event = await ref.onValue.first;
-          url = sanitizeServerAddress(address: event.snapshot.value);
-        } else {
-          final FirebaseFirestore db = FirebaseFirestore.instanceFor(app: app);
-          final doc = await db.collection("server").doc("config").get();
-          if (doc.data()?['serverUrl'] != null) {
-            url = sanitizeServerAddress(address: doc.data()!['serverUrl']);
-          }
-        }
+        final app = await _appFor(project);
+        final result = await readServerUrl(app);
+        if (result != null) url = sanitizeServerAddress(address: result);
       } else {
         // First, try to auth with FCM with the current data
         Logger.info('Authenticating with FCM', tag: 'FCM-Auth');
@@ -120,9 +149,10 @@ class FirebaseDatabaseService extends GetxService {
         url = sanitizeServerAddress(address: await MethodChannelSvc.actions.getServerUrl());
       }
 
-      await saveNewServerUrl(url ?? SettingsSvc.settings.serverAddress.value,
-          force: true, restartSocket: restartSocket);
-      return url;
+      if (!stillCurrent(address)) return null;
+      final target = url ?? address;
+      final saved = await saveNewServerUrl(target, force: true, restartSocket: restartSocket);
+      return saved && stillCurrent(target) ? url : null;
     } catch (e, s) {
       Logger.error("Failed to fetch URL!", error: e, trace: s);
       return null;

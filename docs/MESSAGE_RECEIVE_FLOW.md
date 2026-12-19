@@ -11,7 +11,7 @@ For the outgoing half (user sends a message), see `docs/MESSAGE_SEND_FLOW.md`.
 ```
 Server WebSocket event: "new-message" / "updated-message"
   → SocketService
-  → MessageHandlerSvc.handleEvent()  (action_handler.dart)
+  → MessageHandlerSvc.handleSocketEvent() → handleEvent()  (action_handler.dart)
   → IncomingMsgHandler.handle()  (FIFO queue, configurable concurrency,
       per-GUID serialization via _inflightByGuid, front:true for priority)
   → IncomingMessageHandler._processNewMessage() or _processUpdatedMessage()
@@ -29,13 +29,17 @@ Server WebSocket event: "new-message" / "updated-message"
 
 ### Step 1 — Socket Receives Event (`socket_service.dart`)
 
-The WebSocket connection maintained by `SocketService` registers listeners at startup:
+`SocketService` registers both message listeners in its list of event subscriptions:
 ```dart
-socket?.on("new-message",     (data) => MessageHandlerSvc.handleEvent("new-message",     data, 'DartSocket'));
-socket?.on("updated-message", (data) => MessageHandlerSvc.handleEvent("updated-message", data, 'DartSocket'));
+for (final event in const ['new-message', 'updated-message'])
+  s.on(event, (data) => MessageHandlerSvc.handleSocketEvent(event, data)),
 ```
 
-No parsing or routing logic lives here — raw JSON is passed directly to `MessageHandlerSvc`. Firebase/UnifiedPush pushes on Android skip `handleEvent()`: `method_channel_handlers.dart` calls `IncomingMsgHandler.handle()` directly with `MessageSource.methodChannel`. `handleEvent()` always tags its payloads `MessageSource.socket`; its `source` argument is only a log label.
+`handleSocketEvent()` passes the raw payload to `handleEvent(event, data, 'DartSocket')`. If `_eventChat()` finds no chat with a usable GUID, it throws `InvalidEventChat`. The wrapper catches only that exception and drops the event before it reaches the queue.
+
+If a chat has a usable GUID but fails to decode, `_eventChat()` tries the remaining candidates. If none succeeds, it throws a `FormatException` with the first decoder error's type and stack trace, omitting the original message because it can contain participant addresses. The error propagates through `handleSocketEvent()` and remains retryable for Android method-channel socket events.
+
+Firebase/UnifiedPush pushes on Android skip `handleEvent()`: `method_channel_handlers.dart` calls `IncomingMsgHandler.handle()` directly with `MessageSource.methodChannel`. `handleEvent()` always tags its payloads `MessageSource.socket`; its `source` argument is only a log label.
 
 **Key file:** `lib/services/network/socket_service.dart`
 
@@ -118,12 +122,13 @@ Routing by `MessageEventType`:
 
 5. **Persist GUID swap / field update** — calls `_replaceMessage()`, which resolves to `Message.replaceMessage()` (`lib/database/io/message.dart`) → `MessageInterface.replaceMessage()`, handling the case where the real GUID is already present due to a parallel delivery (see `docs/MESSAGE_SEND_FLOW.md`).
 
-6. **Persist attachment GUID swaps** — calls `_replaceAttachments()`, which resolves the correct local attachment slot by `temp-` prefix or by index, handles parallel-delivery collisions, and (after all swaps) reloads the message from the DB and calls `MessagesSvc(chat.guid).updateMessage()` once for the whole batch.
+6. **Persist attachment GUID swaps** — `_replaceAttachments()` matches incoming attachments to local records and handles collisions when a parallel delivery already saved the real GUID.
 
 7. **Drive UI reactivity — gated on `!isIsolate`:**
-   - Calls `_dispatchUpdatedMessage()` → `MessagesSvc(chat.guid).updateMessage(message, oldGuid: tempGuid)` + `EventDispatcherSvc.emit('updated-message', ...)`. If the open view wasn't showing the message, it calls `addMissedMessage(message)`, which adds it unless it's deleted or older than everything loaded. On Android another engine can save a message first (a push is saved by the main or worker engine, never a bubble's), so this engine's socket copy arrives as an update. On resume, Android also calls `addMissedFromDb()` for the active chat, which adds everything saved since the newest message showing, in one query in `GlobalIsolate` (`ChatInterface.getMessagesAsync(since:)`). This covers what a bubble missed while it was collapsed.
-   - Calls `ChatsSvc.updateChat(c, override: true)` unconditionally to refresh chat-list ordering.
-   - Only calls `ChatsSvc.updateChatLatestMessage(c.guid, m)` if this chat's current `ChatState.latestMessage` already points at the same message GUID — i.e. it re-syncs the latest-message pointer rather than blindly overwriting it.
+   - After all attachment swaps, `_processUpdatedMessage()` reloads `saved` with `Message.findOne(guid: m.guid)`. If no record is found, it returns without updating the UI.
+   - `_dispatchUpdatedMessage(c, saved, oldGuid: tempGuid)` emits `updated-message`. If a `MessagesService` is registered for the chat, it first calls `updateMessage(saved, oldGuid: tempGuid)` once for the whole batch. If the open view wasn't showing the message, it calls `addMissedMessage(saved)`, which adds it unless it's deleted or older than everything loaded. On Android another engine can save a message first (a push is saved by the main or worker engine, never a bubble's), so this engine's socket copy arrives as an update. On resume, Android also calls `addMissedFromDb()` for the active chat, which adds everything saved since the newest message showing, in one query in `GlobalIsolate` (`ChatInterface.getMessagesAsync(since:)`). This covers what a bubble missed while it was collapsed.
+   - Calls `ChatsSvc.updateChat(c, override: true)` to refresh chat-list ordering.
+   - Calls `ChatsSvc.updateChatLatestMessage(c.guid, saved)` only if `ChatState.latestMessage` still points to `saved.guid` or to the non-null `tempGuid`. This lets a confirmed send replace its pending preview without displacing a newer message.
 
 **`_dispatchNewMessage(chat, message, {tempGuid})` — three-way branch:**
 - If a local `MessagesService` is registered for the chat and the `tempGuid` is a message already known to it, calls `svc.updateMessage(message, oldGuid: tempGuid)` — the classic outgoing-echo swap.
@@ -248,8 +253,8 @@ Because each field is its own observable, `Obx()` rebuilds only the widget that 
 
 | Step | File | Key Method |
 |------|------|-----------|
-| Socket | `lib/services/network/socket_service.dart` | `socket.on("new-message", ...)` |
-| Event dispatch | `lib/services/backend/action_handler.dart` | `handleEvent()` |
+| Socket | `lib/services/network/socket_service.dart` | `s.on(event, ...)` |
+| Event dispatch | `lib/services/backend/action_handler.dart` | `handleSocketEvent()` → `handleEvent()` |
 | Queue & dispatch | `lib/services/backend/incoming_message_handler.dart` | `handle()`, `_processNewMessage()`, `_processUpdatedMessage()` |
 | Chat DB entry | `lib/database/io/chat.dart` | `addMessage()` |
 | Interface (chat) | `lib/services/backend/interfaces/chat_interface.dart` | `addMessageToChat()` |

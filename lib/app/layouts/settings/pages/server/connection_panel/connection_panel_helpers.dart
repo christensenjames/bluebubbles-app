@@ -18,7 +18,6 @@ import 'package:bluebubbles/services/network/http_overrides.dart';
 import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:bluebubbles/utils/share.dart';
-import 'package:firebase_dart/firebase_dart.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -824,7 +823,7 @@ mixin ConnectionPanelHelpersMixin {
                         }
                       } else {
                         if (!isNullOrEmpty(SettingsSvc.fcmData.firebaseURL)) {
-                          var db = FirebaseDatabase(databaseURL: SettingsSvc.fcmData.firebaseURL);
+                          final db = await fdb.currentDatabase();
                           var ref = db.reference().child('config').child('nextRestart');
                           await ref.set(DateTime.now().toUtc().millisecondsSinceEpoch);
                         } else {
