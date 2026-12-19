@@ -12,13 +12,6 @@ class ReplyToMessageState {
   const ReplyToMessageState({required this.messageGuid, required this.messagePart, this.pickedAt});
 }
 
-class RecentReplyState {
-  final String messageGuid;
-  final String text;
-
-  const RecentReplyState({required this.messageGuid, required this.text});
-}
-
 class SharedPreferencesMessagingActions {
   static const String _lastOpenedChatKey = 'lastOpenedChat';
   static const String _recentReplyKey = 'recent-reply';
@@ -240,22 +233,7 @@ class SharedPreferencesMessagingActions {
     );
   }
 
-  RecentReplyState? getRecentReply() {
-    final raw = service.i.getString(_recentReplyKey);
-    if (raw == null || raw.isEmpty) return null;
+  String? get recentReplyKey => service.i.getString(_recentReplyKey);
 
-    final divider = raw.indexOf('/');
-    if (divider <= 0 || divider >= raw.length - 1) return null;
-
-    return RecentReplyState(
-      messageGuid: raw.substring(0, divider),
-      text: raw.substring(divider + 1),
-    );
-  }
-
-  String? getRecentReplyRaw() => service.i.getString(_recentReplyKey);
-
-  Future<void> setRecentReply({required String messageGuid, required String text}) async {
-    await service.i.setString(_recentReplyKey, '$messageGuid/$text');
-  }
+  Future<void> setRecentReplyKey(String key) => service.i.setString(_recentReplyKey, key);
 }

@@ -13,6 +13,11 @@ import com.bluebubbles.messaging.utils.PersistentLog
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
+internal fun NotificationManager.findNotification(target: NotificationTarget): StatusBarNotification? =
+    activeNotifications.firstOrNull { entry ->
+        target.matches(entry.id, entry.tag) { entry.notification.extras.getString("messageGuid") }
+    }
+
 class DeleteNotificationHandler: MethodCallHandlerImpl() {
     companion object {
         const val tag = "delete-notification"
@@ -29,12 +34,13 @@ class DeleteNotificationHandler: MethodCallHandlerImpl() {
     ) {
         val notificationId: Int = call.argument("notification_id")!!
         val tag: String? = call.argument("tag")
+        val target = NotificationTarget(notificationId, tag)
         val readBefore: Long? = call.argument<Number>("read_before")?.toLong()
         val keepBubble: Boolean = call.argument("keep_bubble") ?: false
-        if (readBefore != null && trimReadMessages(context, notificationId, readBefore)) {
+        if (readBefore != null && trimReadMessages(context, target, readBefore)) {
             return result.success(null)
         }
-        val success = deleteNotification(context, notificationId, tag, keepBubble)
+        val success = deleteNotification(context, target, keepBubble)
         if (success) {
             result.success(null)
         } else {
@@ -44,9 +50,10 @@ class DeleteNotificationHandler: MethodCallHandlerImpl() {
 
     // Drops messages dated at or before [readBefore] from the chat notification and reposts it silently.
     // Returns false when nothing newer is left, so the caller deletes the whole notification.
-    private fun trimReadMessages(context: Context, notificationId: Int, readBefore: Long): Boolean {
+    private fun trimReadMessages(context: Context, target: NotificationTarget, readBefore: Long): Boolean {
+        val notificationId = target.id
         val notificationManager = context.getSystemService(NotificationManager::class.java)
-        val active = notificationManager.activeNotifications.firstOrNull { it.id == notificationId } ?: return false
+        val active = notificationManager.findNotification(target) ?: return false
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
             ?: return false
         PersistentLog.d(context, Constants.logTag, "Trimming notification $notificationId through $readBefore: ${style.messages.map { it.timestamp }}")
@@ -62,13 +69,14 @@ class DeleteNotificationHandler: MethodCallHandlerImpl() {
         return true
     }
 
-    fun deleteNotification(context: Context, notificationId: Int, tag: String?, keepBubble: Boolean = false): Boolean {
+    internal fun deleteNotification(context: Context, target: NotificationTarget, keepBubble: Boolean = false): Boolean {
+        val notificationId = target.id
+        val tag = target.tag
         PersistentLog.d(context, Constants.logTag, "Attempting to delete notification with ID, $notificationId from tag, $tag")
         val notificationManager = context.getSystemService(NotificationManager::class.java)
 
         try {
-            // Get the notification by ID
-            val notification = notificationManager.activeNotifications.firstOrNull { it.id == notificationId }
+            val notification = notificationManager.findNotification(target)
 
             // If it's null, we can't cancel it.
             // Return true cuz there wasn't technically an issue.
@@ -84,23 +92,11 @@ class DeleteNotificationHandler: MethodCallHandlerImpl() {
                 notificationManager.cancel(notification.tag, notificationId)
             }
 
-            val channelTag: String? = notification?.tag ?: tag
-            PersistentLog.d(context, Constants.logTag, "Using Channel Tag: $channelTag (Notif: ${notification?.tag}; Param: $tag)")
-            if (channelTag != null) {
-                // Get all notifications of the same tag/channel, excluding the one we just cancelled
-                val leftoverNotifications = notificationManager.activeNotifications.filter {
-                    it.tag == channelTag && it.id != notificationId
-                }
-
-                PersistentLog.d(context, Constants.logTag, "Found ${leftoverNotifications.size} leftover notifications after deleting ID $notificationId")
-
-                // If there are no non-summary notifications left, or only the summary notification (ID = 0) remains,
-                // we should cancel the summary notification
-                val nonSummaryNotifications = leftoverNotifications.filter { it.id != 0 }
-                if (nonSummaryNotifications.isEmpty()) {
-                    PersistentLog.d(context, Constants.logTag, "No non-summary notifications remaining, cancelling notification summary")
-                    notificationManager.cancel(channelTag, 0)
-                }
+            // Cancelling a summary also cancels all its remaining children.
+            if (notificationManager.activeNotifications.none {
+                    it.tag == tag && it.id != notificationId && it.id != 0
+                }) {
+                notificationManager.cancel(tag, 0)
             }
         } catch (exception: Exception) {
             PersistentLog.e(context, Constants.logTag, "Failed to cancel notification with ID $notificationId!", exception)

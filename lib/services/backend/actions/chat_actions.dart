@@ -15,7 +15,11 @@ class ChatActions {
     final chatId = data['chatId'] as int;
 
     await MethodChannelSvc.actions.deleteNotification(
-        notificationId: chatId, tag: 'new_message', readBefore: data['readBefore'] as int?, keepBubble: true);
+      notificationId: chatId,
+      tag: NotificationsService.NEW_MESSAGE_TAG,
+      readBefore: data['readBefore'] as int?,
+      keepBubble: true,
+    );
   }
 
   static Future<List<String>> markAllChatsRead(dynamic data) async {

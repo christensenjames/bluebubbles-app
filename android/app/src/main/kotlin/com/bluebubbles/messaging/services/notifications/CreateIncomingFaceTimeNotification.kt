@@ -82,10 +82,10 @@ class CreateIncomingFaceTimeNotification: MethodCallHandlerImpl() {
         val declineIntent = PendingIntent.getBroadcast(
             context,
             notificationId + Constants.pendingIntentDeclineFaceTimeOffset,
-            Intent(context, InternalIntentReceiver::class.java)
+            Intent(context, InternalIntentReceiver::class.java).setType("DeleteNotification")
                 .putExtra("notificationId", notificationId)
-                .setType("DeleteNotification"),
-            PendingIntent.FLAG_IMMUTABLE
+                .putExtra("tag", Constants.newFaceTimeNotificationTag),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val declineAction = NotificationCompat.Action.Builder(0, "Ignore", declineIntent)
             .setShowsUserInterface(false)

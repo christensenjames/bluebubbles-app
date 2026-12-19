@@ -256,14 +256,10 @@ class MethodChannelHandlers {
     final Map<String, dynamic>? data = arguments;
     if (data == null) return _ok();
 
-    // Guards against the same reply being delivered twice (e.g. WorkManager
-    // redelivering the event). This is a duplicate, not a failure — return _ok() so
-    // the worker stops, rather than _retry() which would burn the retry budget
-    // re-discovering the same duplicate.
-    final recentReply = PrefsSvc.messaging.getRecentReply();
-    final recentReplyGuid = recentReply?.messageGuid;
-    final recentReplyText = recentReply?.text;
-    if (recentReplyGuid == data['messageGuid'] && recentReplyText == data['text']) {
+    final replyId = data['replyId'] as String?;
+    // Work enqueued before the upgrade only has the old message/text key.
+    final replyKey = replyId ?? '${data['messageGuid']}/${data['text']}';
+    if (PrefsSvc.messaging.recentReplyKey == replyKey) {
       Logger.info('Ignoring duplicate reply for message ${data['messageGuid']}');
       return _ok();
     }
@@ -284,6 +280,7 @@ class MethodChannelHandlers {
         completer: completer,
         chat: chat,
         message: Message(
+          guid: replyId == null ? null : 'temp-$replyId',
           text: data['text'],
           dateCreated: DateTime.now(),
           hasAttachments: false,
@@ -297,8 +294,8 @@ class MethodChannelHandlers {
     try {
       await completer.future;
     } on OutgoingPartFailure catch (e) {
-      // Kotlin retries re-send every part, so retry only when the server received none of it.
-      if (!e.anySent && !e.canceledByUser && failedBeforeReachingServer(e.cause)) {
+      // Retry only if every part can reuse its original row and none reached the server.
+      if (replyId != null && !e.anySent && !e.canceledByUser && failedBeforeReachingServer(e.cause)) {
         Logger.warn('Reply never reached the server; requesting retry', error: e);
         return _retry();
       }
@@ -306,15 +303,7 @@ class MethodChannelHandlers {
       return _failNoRetry('Reply failed: $e');
     }
 
-    // Only now that the send has actually resolved is it safe to record this reply
-    // as "recent". Writing it earlier meant a failed send poisoned its own retry:
-    // the retry saw the cache entry, treated itself as a duplicate, and dropped the
-    // message while reporting success.
-    await PrefsSvc.messaging.setRecentReply(
-      messageGuid: data['messageGuid'],
-      text: data['text'],
-    );
-    Logger.info('Updated recent reply cache to ${PrefsSvc.messaging.getRecentReplyRaw()}');
+    await PrefsSvc.messaging.setRecentReplyKey(replyKey);
 
     // The send takes seconds; a message that arrived meanwhile must stay unread.
     final latest = Chat.getMessages(chat, limit: 1).firstOrNull;
