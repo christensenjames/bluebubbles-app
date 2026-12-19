@@ -50,6 +50,10 @@ class MethodChannelActions {
     });
   }
 
+  Future<void> removeShareTargets({List<String>? guids}) async {
+    await service.invokeMethod('remove-share-targets', {'guids': ?guids});
+  }
+
   Future<void> requestNotificationListenerPermission() async {
     await service.invokeMethod('request-notification-listener-permission');
   }
