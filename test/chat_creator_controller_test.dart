@@ -146,6 +146,70 @@ void main() {
     await GetIt.I.unregister<ChatsService>();
   });
 
+  test('sharing a file lists RCS groups under SMS without routing an explicit SMS to RCS', () async {
+    const other = '+15555550456';
+    final group = Chat(guid: 'RCS;+;chat123')
+      ..handles.addAll([Handle(address: phone, service: 'RCS'), Handle(address: other, service: 'RCS')]);
+    final sms = Chat(guid: 'SMS;-;$phone');
+    final imessage = Chat(guid: 'iMessage;-;$phone');
+    chats.allChats.addAll([group, sms, imessage]);
+    chats.loadedAllChats.complete();
+    final share = ChatCreatorController(initialAttachments: [
+      PlatformFile(name: 'photo.jpg', size: 42, path: '/shared/photo.jpg'),
+    ])..onInit();
+    addTearDown(share.onClose);
+
+    expect(share.filteredChats, [imessage]);
+    await share.onServiceChanged(ChatServiceType.sms);
+    expect(share.filteredChats, [group, sms]);
+    share.selectedContacts.addAll([
+      SelectedContact(displayName: phone, address: phone),
+      SelectedContact(displayName: other, address: other),
+    ]);
+    expect(await share.findExistingChat(update: false), isNull);
+    expect(await share.findExistingChat(checkDeleted: true, update: false), isNull);
+  });
+
+  testWidgets('selecting an RCS group under SMS sends a photo to that group, not its SMS counterpart', (tester) async {
+    await GetIt.I.unregister<ChatsService>();
+    final sendingChats = _SendingChats();
+    GetIt.I.registerSingleton<ChatsService>(sendingChats);
+    Get.put<NavigatorService>(_Navigator());
+    addTearDown(() => Get.reset());
+    const other = '+15555550456';
+    final sms = Chat(guid: 'SMS;+;chat123')
+      ..handles.addAll([Handle(address: phone, service: 'SMS'), Handle(address: other, service: 'SMS')]);
+    final rcs = Chat(guid: 'RCS;+;chat456')
+      ..handles.addAll([Handle(address: phone, service: 'RCS'), Handle(address: other, service: 'RCS')]);
+    sendingChats.allChats.addAll([sms, rcs]);
+    sendingChats.loadedAllChats.complete();
+    final conversation = _ConversationController(rcs);
+    Get.put<ConversationViewController>(conversation, tag: rcs.guid);
+    final file = PlatformFile(name: 'photo.jpg', size: 42, path: '/shared/photo.jpg');
+    final share = ChatCreatorController(initialAttachments: [file])..onInit();
+    addTearDown(share.onClose);
+    await tester.pumpWidget(GetMaterialApp(home: const SizedBox()));
+
+    await share.onServiceChanged(ChatServiceType.sms);
+    share.addressController.text = phone;
+    await share.addSelectedFromChat(share.filteredChats.singleWhere((chat) => chat.guid == rcs.guid));
+    handles.available.complete(true);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(share.activeController.value?.chat.guid, rcs.guid);
+    await share.sendMessage(Get.context!);
+
+    expect(conversation.pendingSend?.text, '');
+    expect(conversation.pendingSend?.attachments, [file]);
+  });
+
+  test('automatic SMS selection can reuse an existing RCS conversation', () async {
+    final rcs = Chat(guid: 'RCS;-;$phone')..handles.add(Handle(address: phone, service: 'RCS'));
+    chats.allChats.add(rcs);
+    final recipient = SelectedContact(displayName: phone, address: phone)..serviceType.value = ChatServiceType.sms;
+    controller.selectedContacts.add(recipient);
+    expect(await controller.findExistingChat(checkDeleted: true, update: false), same(rcs));
+  });
+
   test('explicit SMS survives pending and positive availability and excludes iMessage matches at send', () async {
     final imessage = Chat(guid: 'iMessage;-;$phone', chatIdentifier: '15555550123')..handles.add(Handle(address: phone));
     final sms = Chat(guid: 'SMS;-;$phone')..handles.add(Handle(address: phone, service: 'SMS'));

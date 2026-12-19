@@ -71,6 +71,8 @@ class SearchResultsList extends StatelessWidget {
       final query = controller.currentQuery.value.trim();
       final selected = controller.selectedContacts.toList();
       final showFallback = _shouldShowFallback(query, contacts, selected);
+      // The SMS filter also lists RCS chats, and an SMS and an RCS thread with the same people otherwise look identical
+      final labelService = controller.selectedService.value == ChatServiceType.sms;
       final isEmpty = chatsLoaded && chats.isEmpty && contacts.isEmpty && !showFallback;
 
       return CustomScrollView(
@@ -170,25 +172,13 @@ class SearchResultsList extends StatelessWidget {
                   return Material(
                     color: Colors.transparent,
                     child: InkWell(
-                      onTap: () {
-                        final participants = chat.people
-                            .where((h) =>
-                                controller.selectedContacts.firstWhereOrNull((c) => c.address == h.address) == null)
-                            .map(
-                              (h) => SelectedContact(
-                                displayName: h.displayName,
-                                address: h.address,
-                                serviceType: chat.service,
-                              ),
-                            )
-                            .toList();
-                        controller.addSelectedFromChat(participants);
-                      },
+                      onTap: () => controller.addSelectedFromChat(chat),
                       child: ChatCreatorTile(
                         key: ValueKey(chat.guid),
                         title: title,
                         subtitle: subtitle,
                         chat: chat,
+                        label: labelService ? chat.service.label : null,
                       ),
                     ),
                   );

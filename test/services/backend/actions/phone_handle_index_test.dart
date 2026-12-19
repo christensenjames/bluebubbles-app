@@ -31,6 +31,25 @@ void main() {
     expect(phones.matches('31234567'), isEmpty);
   });
 
+  test('international contacts with a trunk marker or 00 prefix retain the country and full area code', () {
+    final phones = PhoneHandleIndex()
+      ..add(Handle(address: '+442079460018'))
+      ..add(Handle(address: '+12079460018'))
+      ..add(Handle(address: '+442879460018'));
+    for (final contact in ['+44 (0)20 7946 0018', '0044 20 7946 0018', '0044 (0)20 7946 0018']) {
+      expect(phones.matches(ContactV2.normalizePhoneNumber(contact)).single.address, '+442079460018');
+    }
+  });
+
+  test('noncanonical international handles share the same full-number key', () {
+    final phones = PhoneHandleIndex()
+      ..add(Handle(address: '0044 20 7946 0018'))
+      ..add(Handle(address: '+44 (0)20 7946 0018'));
+    expect(phones.matches('+442079460018').map((h) => h.address),
+        unorderedEquals(['0044 20 7946 0018', '+44 (0)20 7946 0018']));
+    expect(phones.matches('+12079460018'), isEmpty);
+  });
+
   test('international contacts match complete local handles and numbers missing just the plus', () {
     final phones = PhoneHandleIndex()
       ..add(Handle(address: '020 7946 0018'))

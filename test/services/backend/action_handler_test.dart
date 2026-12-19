@@ -12,6 +12,7 @@ import 'package:get_it/get_it.dart';
 class _Log extends Fake implements BaseLogger {
   final messages = <String>[];
   final warnings = <String>[];
+  final failures = <(Object, StackTrace?)>[];
 
   @override
   void info(dynamic log, {String? tag, Object? error, StackTrace? trace}) => messages.add('$log');
@@ -19,6 +20,7 @@ class _Log extends Fake implements BaseLogger {
   @override
   void warn(dynamic log, {String? tag, Object? error, StackTrace? trace}) {
     warnings.add('$log');
+    if (error != null) failures.add((error, trace));
     messages.add('$log $error');
   }
 }
@@ -111,7 +113,7 @@ void main() {
     expect(incoming.received.single.chat.guid, 'chat');
   });
 
-  test('method channel reports an undecodable event chat as a permanent failure', () async {
+  test('method channel reports an empty chat list as a permanent failure', () async {
     final channel = MethodChannelHandlers(MethodChannelService());
     await expectLater(
       channel.handle(const MethodCall('socket-event'), {'event': 'new-message', 'data': '{"chats":[]}'}),
@@ -121,6 +123,58 @@ void main() {
     expect(log.warnings.single, contains('new-message'));
   });
 
+  test('method channel preserves the decoder stack for retry without exposing the participant', () async {
+    final channel = MethodChannelHandlers(MethodChannelService());
+    try {
+      await channel.handle(const MethodCall('socket-event'), {
+        'event': 'updated-message',
+        'data': '{"guid":"message-42","chats":[{"guid":"private","participants":["private@example.com"]}]}',
+      });
+      fail('Expected the chat decoder to fail');
+    } on FormatException catch (error, trace) {
+      final failure = log.failures.single;
+      expect(failure.$1, contains('NoSuchMethodError'));
+      expect(error.toString(), isNot(contains('private')));
+      expect(failure.$2.toString(), contains('Chat.fromMap'));
+      expect(trace.toString(), contains('Chat.fromMap'));
+    }
+    expect(log.warnings.single, contains('updated-message'));
+    expect(log.warnings.single, contains('message-42'));
+    expect(log.messages.join(), isNot(contains('private')));
+    expect(incoming.received, isEmpty);
+  });
+
+  test('live socket surfaces the first decoder failure without exposing the participant', () async {
+    await expectLater(
+      handler.handleSocketEvent('participant-added', {
+        'chats': [
+          {'guid': 'first', 'participants': ['private@example.com']},
+          {'guid': 'second', 'participants': 3},
+          {},
+        ],
+      }),
+      throwsA(isA<FormatException>()
+          .having((e) => e.message, 'decoder type', contains('NoSuchMethodError'))
+          .having((e) => e.toString(), 'transport error', isNot(contains('private@example.com')))),
+    );
+    expect(log.failures.map((failure) => failure.$1), [contains('NoSuchMethodError'), contains('TypeError')]);
+    expect(handler.groups, isEmpty);
+  });
+
+  test('chat decode warnings omit string participant addresses when a later chat succeeds', () async {
+    const address = 'private@example.com';
+    await handler.handleSocketEvent('participant-added', {
+      'chats': [
+        {'guid': 'first', 'participants': [address]},
+        {'guid': 'second'},
+      ],
+    });
+    expect(handler.groups, ['second']);
+    expect(log.messages.join(), isNot(contains(address)));
+    expect(log.failures.single.$1, contains('NoSuchMethodError'));
+    expect(log.failures.single.$2.toString(), contains('Chat.fromMap'));
+  });
+
   test('message and participant events skip unusable chats and dispatch the first decodable chat', () async {
     for (final event in ['new-message', 'updated-message', 'participant-added']) {
       for (final chats in [
@@ -128,10 +182,17 @@ void main() {
         'private',
         [],
         [{'guid': 1}],
-        [{'guid': 'private', 'dateDeleted': 8640000000000001}],
       ]) {
         await expectLater(handler.handleEvent(event, {'chats': chats}, 'socket'), throwsFormatException);
+        expect(log.warnings.last, contains(event));
       }
+      await expectLater(
+        handler.handleEvent(event, {
+          'chats': [{'guid': 'private', 'dateDeleted': 8640000000000001}],
+        }, 'socket'),
+        throwsA(isA<FormatException>()
+            .having((e) => e.toString(), 'transport error', isNot(contains('8640000000000001')))),
+      );
       await handler.handleEvent(event, {
         'guid': 'message',
         'chats': [
@@ -147,7 +208,7 @@ void main() {
     expect(handler.groups, ['chat']);
     expect(incoming.received.map((e) => e.chat.guid), ['chat', 'chat']);
     expect(incoming.received.map((e) => e.type), [MessageEventType.newMessage, MessageEventType.updatedMessage]);
-    expect(log.warnings, hasLength(15));
+    expect(log.failures.where((failure) => failure.$1.toString().contains('TypeError')), hasLength(3));
     expect(log.messages.join(), isNot(contains('private')));
   });
 }

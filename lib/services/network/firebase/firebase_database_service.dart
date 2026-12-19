@@ -81,6 +81,10 @@ class FirebaseDatabaseService extends GetxService {
     );
   }
 
+  Future<FirebaseApp> _appFor(_Project project) => _apps.putIfAbsent(project, () => _initializeApp(project));
+
+  Future<FirebaseDatabase> currentDatabase() async => FirebaseDatabase(app: await _appFor(_project));
+
   Future<FirebaseApp> _initializeApp(_Project project) async {
     try {
       return await Firebase.initializeApp(
@@ -130,7 +134,7 @@ class FirebaseDatabaseService extends GetxService {
       if (kIsWeb || kIsDesktop) {
         final project = _project;
         final address = SettingsSvc.settings.serverAddress.value;
-        final app = await _apps.putIfAbsent(project, () => _initializeApp(project));
+        final app = await _appFor(project);
         final result = await readServerUrl(app);
         if (!SettingsSvc.settings.finishedSetup.value ||
             SettingsSvc.fcmData.isNull ||

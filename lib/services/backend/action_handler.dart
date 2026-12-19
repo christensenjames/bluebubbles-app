@@ -142,7 +142,8 @@ class ActionHandler extends GetxService {
 
   Future<void> handleChatDraftUpdated(Map<String, dynamic> data) => ChatsSvc.receiveRemoteDraft(data);
 
-  Chat _eventChat(String event, Object? chats) {
+  Chat _eventChat(String event, Object? chats, {Object? messageGuid}) {
+    (String, StackTrace)? firstFailure;
     if (chats is List) {
       for (final item in chats) {
         if (item is! Map) continue;
@@ -150,17 +151,26 @@ class ActionHandler extends GetxService {
         if (guid is! String || guid.trim().isEmpty) continue;
         try {
           return Chat.fromMap(item.cast<String, dynamic>());
-        } on TypeError {
-          continue;
-        } on FormatException {
-          continue;
-        } on ArgumentError {
-          continue;
-        } on NoSuchMethodError {
-          // Nested participants and lastMessage are decoded with dynamic .cast().
-          continue;
+        } on Object catch (error, trace) {
+          if (error is! TypeError &&
+              error is! FormatException &&
+              error is! ArgumentError &&
+              error is! NoSuchMethodError) {
+            rethrow;
+          }
+          final errorType = error.runtimeType.toString();
+          firstFailure ??= (errorType, trace);
+          Logger.warn(
+            "Couldn't decode chat #${guid.hashCode} for $event (message ${messageGuid is String ? messageGuid : '?'})",
+            tag: 'ActionHandler',
+            error: errorType,
+            trace: trace,
+          );
         }
       }
+    }
+    if (firstFailure != null) {
+      Error.throwWithStackTrace(FormatException('Unable to decode event chat: ${firstFailure.$1}'), firstFailure.$2);
     }
     Logger.warn("Invalid or missing chats for $event", tag: 'ActionHandler');
     throw const InvalidEventChat();
@@ -180,7 +190,7 @@ class ActionHandler extends GetxService {
       case "new-message":
       case "updated-message":
         final payload = ServerPayload.fromJson(data);
-        final chat = _eventChat(event, payload.data['chats']);
+        final chat = _eventChat(event, payload.data['chats'], messageGuid: payload.data['guid']);
         final message = Message.fromMap(payload.data);
         if (message.error > 0) message.errorMessage = serverErrorMessage(message.error);
         final isNew = event == "new-message";

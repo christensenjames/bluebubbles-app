@@ -18,61 +18,60 @@ class PhoneHandleIndex {
   final _byNumber = <String, List<Handle>>{};
   final _internationalByLocal = <String, String?>{};
 
-  static Iterable<String> _localForms(String international) sync* {
-    yield international.substring(1);
+  static (String, PhoneNumber?) _indexKey(String number, [String? country]) {
+    final international = number.startsWith('+') || number.startsWith('00');
+    if (!international && (country == null || country.isEmpty)) return (number, null);
     final util = PhoneNumberUtil.instance;
     try {
-      final parsed = util.parse(international, null);
-      if (!util.isPossibleNumber(parsed)) return;
-      final significant = util.getNationalSignificantNumber(parsed);
-      yield significant;
-      final national = ContactV2.normalizePhoneNumber(util.format(parsed, PhoneNumberFormat.national));
-      if (national != significant) yield national;
-    } on NumberParseException {
-      // Short codes and unknown calling codes only match in full.
-    }
-  }
-
-  static String _indexKey(String number, String? country) {
-    if (number.startsWith('+') || country == null || country.isEmpty) return number;
-    final util = PhoneNumberUtil.instance;
-    try {
-      final parsed = util.parse(number, country.toUpperCase());
-      if (util.isValidNumber(parsed)) {
-        final international = util.format(parsed, PhoneNumberFormat.e164);
-        if (number == international.substring(1) ||
+      final input = number.startsWith('00') ? '+${number.substring(2)}' : number;
+      final parsed = util.parse(input, international ? null : country!.toUpperCase());
+      if (international ? util.isPossibleNumber(parsed) : util.isValidNumber(parsed)) {
+        final e164 = util.format(parsed, PhoneNumberFormat.e164);
+        if (international ||
+            number == e164.substring(1) ||
             number == util.getNationalSignificantNumber(parsed) ||
             number == ContactV2.normalizePhoneNumber(util.format(parsed, PhoneNumberFormat.national))) {
-          return international;
+          return (e164, parsed);
         }
       }
     } on NumberParseException {
-      // Keep unparseable handles available for exact matches.
+      return (number, null);
     }
-    return number;
+    return (number, null);
+  }
+
+  static Iterable<String> _localForms(String international, PhoneNumber? parsed) sync* {
+    yield international.substring(1);
+    if (parsed == null) return;
+    final util = PhoneNumberUtil.instance;
+    final significant = util.getNationalSignificantNumber(parsed);
+    yield significant;
+    final national = ContactV2.normalizePhoneNumber(util.format(parsed, PhoneNumberFormat.national));
+    if (national != significant) yield national;
   }
 
   void add(Handle handle) {
     final normalized = ContactV2.normalizePhoneNumber(handle.address);
     if (normalized.isEmpty || normalized == '+') return;
-    final number = _indexKey(normalized, handle.country);
+    final (number, parsed) = _indexKey(normalized, handle.country);
     final handles = _byNumber.putIfAbsent(number, () => []);
     handles.add(handle);
     if (handles.length > 1 || !number.startsWith('+')) return;
-    for (final local in _localForms(number)) {
+    for (final local in _localForms(number, parsed)) {
       // Don't guess the country when different international numbers share a national form.
       _internationalByLocal.update(local, (previous) => previous == number ? number : null, ifAbsent: () => number);
     }
   }
 
   Iterable<Handle> matches(String normalized) sync* {
-    yield* _byNumber[normalized] ?? const <Handle>[];
-    if (normalized.startsWith('+')) {
-      for (final local in _localForms(normalized)) {
+    final (number, parsed) = _indexKey(normalized);
+    yield* _byNumber[number] ?? const <Handle>[];
+    if (number.startsWith('+')) {
+      for (final local in _localForms(number, parsed)) {
         yield* _byNumber[local] ?? const <Handle>[];
       }
     } else {
-      final international = _internationalByLocal[normalized];
+      final international = _internationalByLocal[number];
       if (international != null) yield* _byNumber[international]!;
     }
   }
