@@ -125,19 +125,19 @@ class ConversationTile extends CustomStateful<ConversationTileController> {
       final existing = Get.find<ConversationTileController>(tag: chat.guid);
       final current = ChatsSvc.getChatState(chat.guid);
       // A deleted chat restored by swipe undo gets a new ChatState; the old controller would show the dead one.
-      if (current == null || identical(existing.chatState, current)) return existing;
+      if (!existing.listController.isClosed && (current == null || identical(existing.chatState, current))) {
+        return existing;
+      }
       Get.delete<ConversationTileController>(tag: chat.guid, force: true);
     }
-    return Get.put(
-        ConversationTileController(
-          chatState: ChatsSvc.getOrCreateChatState(chat),
-          listController: listController,
-          onSelect: onSelect,
-          inSelectMode: inSelectMode,
-          subtitle: subtitle,
-        ),
-        tag: inSelectMode ? randomString(8) : chat.guid,
-        permanent: kIsDesktop || kIsWeb);
+    final tile = ConversationTileController(
+      chatState: ChatsSvc.getOrCreateChatState(chat),
+      listController: listController,
+      onSelect: onSelect,
+      inSelectMode: inSelectMode,
+      subtitle: subtitle,
+    );
+    return inSelectMode ? tile : Get.put(tile, tag: chat.guid, permanent: kIsDesktop || kIsWeb);
   }
 
   @override
