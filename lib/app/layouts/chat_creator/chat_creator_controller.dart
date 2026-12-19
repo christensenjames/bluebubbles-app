@@ -37,6 +37,7 @@ class ChatCreatorController extends StatefulController {
   final RxList<ContactV2> filteredContacts = <ContactV2>[].obs;
   final Rxn<ConversationViewController> activeController = Rxn(null);
   final Rx<ChatServiceType> selectedService = ChatServiceType.iMessage.obs;
+  bool _manualSms = false;
 
   // ---- Text / Focus ----
   late final MentionTextEditingController textController;
@@ -158,16 +159,9 @@ class ChatCreatorController extends StatefulController {
     return _SearchResult(chats: chats, contacts: contacts);
   }
 
-  bool _chatMatchesService(Chat c) {
-    switch (selectedService.value) {
-      case ChatServiceType.iMessage:
-        return c.isIMessage;
-      case ChatServiceType.sms:
-        return !c.isIMessage;
-      case ChatServiceType.rcs:
-        return false;
-    }
-  }
+  bool _chatMatchesService(Chat c) => ChatServiceType.fromGuid(c.guid) == selectedService.value;
+
+  bool _allowsExistingChat(Chat chat) => !_manualSms || _chatMatchesService(chat);
 
   /// Returns true if [c] has at least one address type valid for the selected service.
   /// SMS/RCS only support phone numbers; iMessage supports both phone and email.
@@ -254,9 +248,10 @@ class ChatCreatorController extends StatefulController {
     }
   }
 
-  /// Any SMS-only recipient makes the whole chat SMS. Returns whether the service changed.
+  /// A phone's iMessage availability doesn't cancel an explicit SMS choice.
   bool _syncServiceToContacts() {
-    final service = selectedContacts.any((c) => c.serviceType.value == ChatServiceType.sms)
+    final service = (_manualSms && !selectedContacts.any((c) => c.address.isEmail)) ||
+            selectedContacts.any((c) => c.serviceType.value == ChatServiceType.sms)
         ? ChatServiceType.sms
         : ChatServiceType.iMessage;
     if (selectedService.value == service) return false;
@@ -302,6 +297,7 @@ class ChatCreatorController extends StatefulController {
   // ---------------------------------------------------------------------------
 
   Future<void> onServiceChanged(ChatServiceType service) async {
+    _manualSms = service == ChatServiceType.sms;
     if (selectedService.value == service) return;
     selectedService.value = service;
     selectedContacts.clear();
@@ -337,13 +333,13 @@ class ChatCreatorController extends StatefulController {
           existingChat = Chat.findOne(chatIdentifier: slugify(address, delimiter: ''));
         }
       } catch (_) {}
+      if (existingChat != null && !_allowsExistingChat(existingChat)) existingChat = null;
     }
 
-    // Multi-contact: match by participant handles.
-    // Always use the complete service-filtered list here — filteredChats is
-    // narrowed by the current search query and would miss valid chats.
+    // Automatic sends can reuse a thread before the availability lookup finishes.
     if (existingChat == null) {
-      final searchList = checkDeleted ? ChatsSvc.allChats : _allChats.where(_chatMatchesService).toList();
+      final searchList =
+          checkDeleted ? ChatsSvc.allChats.where(_allowsExistingChat) : _allChats.where(_chatMatchesService);
       final selectedAddresses = selectedContacts.map((contact) => contact.address).toList(growable: false);
       for (final c in searchList) {
         if (ChatCreatorUtils.chatMatchesSelectedContacts(c, selectedAddresses)) {
@@ -472,8 +468,10 @@ class ChatCreatorController extends StatefulController {
     if (selectedContacts.isEmpty && activeController.value == null) return;
 
     // Re-check for an existing chat in case the debounce hasn't fired yet.
-    Chat? resolvedChat =
-        (typed ? null : activeController.value?.chat) ?? await findExistingChat(checkDeleted: true, update: false);
+    final active = activeController.value?.chat;
+    Chat? resolvedChat = !typed && active != null && _allowsExistingChat(active)
+        ? active
+        : await findExistingChat(checkDeleted: true, update: false);
     bool messageSentWithChat = false;
     // Messages already synced to the DB during the new-chat creation flow.
     // Pre-seeded into messagesService.struct before navigation so MessagesView's
@@ -538,6 +536,7 @@ class ChatCreatorController extends StatefulController {
         if (selectedContacts.length == 1) {
           final address = selectedContacts.first.address;
           serverChat = await ChatsSvc.fetchChat('$method;-;$address');
+          if (serverChat != null && !_chatMatchesService(serverChat)) serverChat = null;
         }
 
         if (serverChat == null) {
