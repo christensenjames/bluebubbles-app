@@ -601,13 +601,16 @@ class IncomingMessageHandler {
 
     // 7. Drive UI reactivity, if not in a background isolate.
     if (!isIsolate) {
-      _dispatchUpdatedMessage(c, m, oldGuid: tempGuid);
+      final saved = Message.findOne(guid: m.guid);
+      if (saved == null) return;
+      _dispatchUpdatedMessage(c, saved, oldGuid: tempGuid);
 
       // 8. Refresh chat-list ordering and subtitle (only if this message is the latest).
       ChatsSvc.updateChat(c, override: true);
       final chatState = ChatsSvc.getChatState(c.guid);
-      if (chatState != null && chatState.latestMessage.value?.guid == m.guid) {
-        ChatsSvc.updateChatLatestMessage(c.guid, m);
+      final latestGuid = chatState?.latestMessage.value?.guid;
+      if (latestGuid == saved.guid || (tempGuid != null && latestGuid == tempGuid)) {
+        ChatsSvc.updateChatLatestMessage(c.guid, saved);
       }
     }
   }
@@ -796,24 +799,6 @@ class IncomingMessageHandler {
           '[_replaceAttachments] failed: $attachmentExistingGuid → ${newAttachment.guid}',
           error: ex,
           trace: st,
-          tag: _tag,
-        );
-      }
-    }
-
-    // After all DB swaps complete, notify MessagesService so the MessageState
-    // for this message gets the updated attachment list (real GUIDs replacing temp ones).
-    if (replacementAttachments.isNotEmpty && Get.isRegistered<MessagesService>(tag: chat.guid)) {
-      // Re-fetch from DB so the attachment relations reflect the post-swap state.
-      final freshMessage = Message.findOne(guid: replacement.guid!);
-      if (freshMessage != null) {
-        MessagesSvc(chat.guid).updateMessage(
-          freshMessage,
-          oldGuid: existingGuid != freshMessage.guid ? existingGuid : null,
-        );
-      } else {
-        Logger.warn(
-          '[_replaceAttachments] could not reload message ${replacement.guid} from DB for MessagesService update',
           tag: _tag,
         );
       }
