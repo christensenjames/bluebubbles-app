@@ -44,24 +44,52 @@ class ActionHandler extends GetxService {
   }
 
   Future<void> handleFaceTimeStatusChange(Map<String, dynamic> data) async {
-    if (data["status_id"] == null) return;
-    final int statusId = data["status_id"] as int;
+    final status = data["status_id"];
+    final statusId = switch (status) {
+      int value => value,
+      double value when value.isFinite && value == value.truncateToDouble() => value.toInt(),
+      String value => int.tryParse(value),
+      _ => null,
+    };
+    if (statusId == null) {
+      Logger.warn("Invalid FaceTime status_id", tag: 'ActionHandler');
+      return;
+    }
     if (statusId == 4) {
       await handleIncomingFaceTimeCall(data);
-    } else if (statusId == 6 && data["uuid"] != null) {
-      hideFaceTimeOverlay(data["uuid"]!);
+    } else if (statusId == 6) {
+      final uuid = data["uuid"];
+      if (uuid is! String || uuid.trim().isEmpty) {
+        Logger.warn("Invalid FaceTime uuid", tag: 'ActionHandler');
+        return;
+      }
+      hideFaceTimeOverlay(uuid);
     }
   }
 
   Future<void> handleIncomingFaceTimeCall(Map<String, dynamic> data) async {
     Logger.info("Handling incoming FaceTime call");
     final callUuid = data["uuid"];
-    String? address = data["handle"]?["address"];
-    String caller = data["address"] ?? "Unknown Number";
-    bool isAudio = data["is_audio"];
+    if (callUuid is! String || callUuid.trim().isEmpty) {
+      Logger.warn("Invalid FaceTime uuid", tag: 'ActionHandler');
+      return;
+    }
+    final isAudio = switch (data["is_audio"]) {
+      bool value => value,
+      0 || '0' || 'false' => false,
+      1 || '1' || 'true' => true,
+      _ => null,
+    };
+    if (isAudio == null) {
+      Logger.warn("Invalid FaceTime is_audio", tag: 'ActionHandler');
+      return;
+    }
+    final handle = data["handle"];
+    final address = handle is Map ? handle["address"] : null;
+    String caller = data["address"] is String ? data["address"] : "Unknown Number";
     Uint8List? chatIcon;
 
-    if (address != null) {
+    if (address is String && address.isNotEmpty) {
       ContactV2? contact = await ContactsSvcV2.getContact(address);
       if (contact?.avatarPath != null) {
         chatIcon = await ContactsSvcV2.getContactAvatar(contact!.nativeContactId);
@@ -110,59 +138,62 @@ class ActionHandler extends GetxService {
 
   Future<void> handleChatDraftUpdated(Map<String, dynamic> data) => ChatsSvc.receiveRemoteDraft(data);
 
+  Chat? _eventChat(String event, Object? chats) {
+    if (chats is List) {
+      for (final item in chats) {
+        if (item is! Map) continue;
+        final guid = item['guid'];
+        if (guid is! String || guid.trim().isEmpty) continue;
+        try {
+          return Chat.fromMap(item.cast<String, dynamic>());
+        } on TypeError {
+          continue;
+        } on FormatException {
+          continue;
+        } on NoSuchMethodError {
+          // Nested participants and lastMessage are decoded with dynamic .cast().
+          continue;
+        }
+      }
+    }
+    Logger.warn("Invalid or missing chats for $event", tag: 'ActionHandler');
+    return null;
+  }
+
   Future<void> handleEvent(String event, Map<String, dynamic> data, String source, {bool useQueue = true}) async {
     Logger.info("Received $event from $source");
     switch (event) {
       case "new-message":
-        if (!isNullOrEmpty(data)) {
-          final payload = ServerPayload.fromJson(data);
-          final message = Message.fromMap(payload.data);
-          if (message.error > 0) message.errorMessage = serverErrorMessage(message.error);
-          if (message.isFromMe!) {
-            if (payload.data['tempGuid'] == null) {
-              // Wait for a tempGuid echo to reconcile the local message first.
-              MessageHandlerSvc.outOfOrderTempGuids.add(message.guid!);
-              await Future.delayed(const Duration(milliseconds: 500));
-              if (!MessageHandlerSvc.outOfOrderTempGuids.remove(message.guid!)) return;
-            } else {
-              MessageHandlerSvc.outOfOrderTempGuids.remove(message.guid!);
-            }
-          }
-
-          await IncomingMsgHandler.handle(
-              IncomingPayload(
-                type: MessageEventType.newMessage,
-                source: MessageSource.socket,
-                chat: Chat.fromMap(payload.data['chats'].first.cast<String, dynamic>()),
-                message: message,
-                attachments: ((payload.data['attachments'] as List?) ?? const [])
-                    .whereType<Map>()
-                    .map((e) => Attachment.fromMap(e.cast<String, dynamic>()))
-                    .toList(),
-                tempGuid: payload.data['tempGuid'],
-              ),
-              front: !useQueue);
-        }
-        return;
       case "updated-message":
-        if (!isNullOrEmpty(data)) {
-          final payload = ServerPayload.fromJson(data);
-          final updatedMessage = Message.fromMap(payload.data);
-          if (updatedMessage.error > 0) updatedMessage.errorMessage = serverErrorMessage(updatedMessage.error);
-          await IncomingMsgHandler.handle(
-              IncomingPayload(
-                type: MessageEventType.updatedMessage,
-                source: MessageSource.socket,
-                chat: Chat.fromMap(payload.data['chats'].first.cast<String, dynamic>()),
-                message: updatedMessage,
-                attachments: ((payload.data['attachments'] as List?) ?? const [])
-                    .whereType<Map>()
-                    .map((e) => Attachment.fromMap(e.cast<String, dynamic>()))
-                    .toList(),
-                tempGuid: payload.data['tempGuid'],
-              ),
-              front: !useQueue);
+        final payload = ServerPayload.fromJson(data);
+        final chat = _eventChat(event, payload.data['chats']);
+        if (chat == null) return;
+        final message = Message.fromMap(payload.data);
+        if (message.error > 0) message.errorMessage = serverErrorMessage(message.error);
+        final isNew = event == "new-message";
+        if (isNew && message.isFromMe!) {
+          if (payload.data['tempGuid'] == null) {
+            // Wait for a tempGuid echo to reconcile the local message first.
+            MessageHandlerSvc.outOfOrderTempGuids.add(message.guid!);
+            await Future.delayed(const Duration(milliseconds: 500));
+            if (!MessageHandlerSvc.outOfOrderTempGuids.remove(message.guid!)) return;
+          } else {
+            MessageHandlerSvc.outOfOrderTempGuids.remove(message.guid!);
+          }
         }
+        await IncomingMsgHandler.handle(
+            IncomingPayload(
+              type: isNew ? MessageEventType.newMessage : MessageEventType.updatedMessage,
+              source: MessageSource.socket,
+              chat: chat,
+              message: message,
+              attachments: ((payload.data['attachments'] as List?) ?? const [])
+                  .whereType<Map>()
+                  .map((e) => Attachment.fromMap(e.cast<String, dynamic>()))
+                  .toList(),
+              tempGuid: payload.data['tempGuid'],
+            ),
+            front: !useQueue);
         return;
       case "message-send-error":
         await handleMessageSendError(data);
@@ -171,11 +202,8 @@ class ActionHandler extends GetxService {
       case "participant-removed":
       case "participant-added":
       case "participant-left":
-        try {
-          MessageHandlerSvc.handleNewOrUpdatedChat(Chat.fromMap(data['chats'].first.cast<String, dynamic>()));
-        } catch (e, s) {
-          Logger.warn("Failed to handle chat participant change event", error: e, trace: s, tag: 'ActionHandler');
-        }
+        final chat = _eventChat(event, data['chats']);
+        if (chat != null) await handleNewOrUpdatedChat(chat);
         return;
       case "chat-spam-verdict-changed":
         await handleChatSpamVerdictChanged(data);
@@ -221,8 +249,13 @@ class ActionHandler extends GetxService {
         await handleFaceTimeStatusChange(data);
         return;
       case "imessage-aliases-removed":
-        Logger.info("Alias(es) removed ${data["aliases"]}");
-        await NotificationsSvc.createAliasesRemovedNotification((data["aliases"] as List).cast<String>());
+        final raw = data["aliases"];
+        final aliases = raw is List ? raw.whereType<String>().where((alias) => alias.trim().isNotEmpty).toList() : null;
+        if (aliases == null || aliases.isEmpty) {
+          Logger.warn("Invalid or missing aliases for $event", tag: 'ActionHandler');
+          return;
+        }
+        await NotificationsSvc.createAliasesRemovedNotification(aliases);
         return;
       default:
         return;
