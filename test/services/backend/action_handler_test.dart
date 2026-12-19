@@ -1,8 +1,11 @@
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/services/backend/action_handler.dart';
 import 'package:bluebubbles/services/backend/incoming_message_handler.dart';
+import 'package:bluebubbles/services/backend/java_dart_interop/method_channel_handlers.dart';
+import 'package:bluebubbles/services/backend/java_dart_interop/method_channel_service.dart';
 import 'package:bluebubbles/services/backend/notifications/notifications_service.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 
@@ -49,6 +52,8 @@ class _Handler extends ActionHandler {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late _Handler handler;
   late _Log log;
   late _Notifications notifications;
@@ -90,20 +95,59 @@ void main() {
     expect(log.messages.join(), isNot(contains('private')));
   });
 
+  test('live socket drops malformed chat events and continues processing messages', () async {
+    for (final event in ['new-message', 'updated-message', 'participant-added']) {
+      await handler.handleSocketEvent(event, {'chats': 'private'});
+      expect(log.warnings.last, contains(event));
+    }
+    expect(handler.groups, isEmpty);
+    expect(incoming.received, isEmpty);
+    expect(log.messages.join(), isNot(contains('private')));
+
+    await handler.handleSocketEvent('new-message', {
+      'guid': 'message',
+      'chats': [{'guid': 'chat'}],
+    });
+    expect(incoming.received.single.chat.guid, 'chat');
+  });
+
+  test('method channel reports an undecodable event chat as a permanent failure', () async {
+    final channel = MethodChannelHandlers(MethodChannelService());
+    await expectLater(
+      channel.handle(const MethodCall('socket-event'), {'event': 'new-message', 'data': '{"chats":[]}'}),
+      throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'no-retry')),
+    );
+    expect(incoming.received, isEmpty);
+    expect(log.warnings.single, contains('new-message'));
+  });
+
   test('message and participant events skip unusable chats and dispatch the first decodable chat', () async {
     for (final event in ['new-message', 'updated-message', 'participant-added']) {
-      for (final chats in [null, 'private', [], [{'guid': 1}]]) {
-        await handler.handleEvent(event, {'chats': chats}, 'socket');
+      for (final chats in [
+        null,
+        'private',
+        [],
+        [{'guid': 1}],
+        [{'guid': 'private', 'dateDeleted': 8640000000000001}],
+      ]) {
+        await expectLater(handler.handleEvent(event, {'chats': chats}, 'socket'), throwsFormatException);
       }
       await handler.handleEvent(event, {
         'guid': 'message',
-        'chats': [null, {}, {'guid': 'private', 'participants': 3}, {'guid': 'chat'}, {'guid': 'later'}],
+        'chats': [
+          null,
+          {},
+          {'guid': 'private', 'participants': 3},
+          {'guid': 'private', 'dateDeleted': 8640000000000001},
+          {'guid': 'chat'},
+          {'guid': 'later'},
+        ],
       }, 'socket');
     }
     expect(handler.groups, ['chat']);
     expect(incoming.received.map((e) => e.chat.guid), ['chat', 'chat']);
     expect(incoming.received.map((e) => e.type), [MessageEventType.newMessage, MessageEventType.updatedMessage]);
-    expect(log.warnings, hasLength(12));
+    expect(log.warnings, hasLength(15));
     expect(log.messages.join(), isNot(contains('private')));
   });
 }

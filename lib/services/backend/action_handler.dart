@@ -13,6 +13,10 @@ import 'package:get_it/get_it.dart';
 ActionHandler MessageHandlerSvc =
     Get.isRegistered<ActionHandler>() ? Get.find<ActionHandler>() : Get.put(ActionHandler());
 
+class InvalidEventChat extends FormatException {
+  const InvalidEventChat() : super('Unable to decode event chat');
+}
+
 class ActionHandler extends GetxService {
   /// Tracks delayed from-me `new-message` GUIDs until a `tempGuid` echo or the delay ends.
   final Set<String> outOfOrderTempGuids = {};
@@ -138,7 +142,7 @@ class ActionHandler extends GetxService {
 
   Future<void> handleChatDraftUpdated(Map<String, dynamic> data) => ChatsSvc.receiveRemoteDraft(data);
 
-  Chat? _eventChat(String event, Object? chats) {
+  Chat _eventChat(String event, Object? chats) {
     if (chats is List) {
       for (final item in chats) {
         if (item is! Map) continue;
@@ -150,6 +154,8 @@ class ActionHandler extends GetxService {
           continue;
         } on FormatException {
           continue;
+        } on ArgumentError {
+          continue;
         } on NoSuchMethodError {
           // Nested participants and lastMessage are decoded with dynamic .cast().
           continue;
@@ -157,7 +163,15 @@ class ActionHandler extends GetxService {
       }
     }
     Logger.warn("Invalid or missing chats for $event", tag: 'ActionHandler');
-    return null;
+    throw const InvalidEventChat();
+  }
+
+  Future<void> handleSocketEvent(String event, Map<String, dynamic> data) async {
+    try {
+      await handleEvent(event, data, 'DartSocket');
+    } on InvalidEventChat {
+      return;
+    }
   }
 
   Future<void> handleEvent(String event, Map<String, dynamic> data, String source, {bool useQueue = true}) async {
@@ -167,7 +181,6 @@ class ActionHandler extends GetxService {
       case "updated-message":
         final payload = ServerPayload.fromJson(data);
         final chat = _eventChat(event, payload.data['chats']);
-        if (chat == null) return;
         final message = Message.fromMap(payload.data);
         if (message.error > 0) message.errorMessage = serverErrorMessage(message.error);
         final isNew = event == "new-message";
@@ -203,7 +216,7 @@ class ActionHandler extends GetxService {
       case "participant-added":
       case "participant-left":
         final chat = _eventChat(event, data['chats']);
-        if (chat != null) await handleNewOrUpdatedChat(chat);
+        await handleNewOrUpdatedChat(chat);
         return;
       case "chat-spam-verdict-changed":
         await handleChatSpamVerdictChanged(data);

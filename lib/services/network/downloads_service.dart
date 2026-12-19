@@ -424,14 +424,14 @@ class AttachmentDownloadController extends GetxController {
         }
         // A queued download can change networks or be promoted to explicit before its request starts.
         if (!_isExplicitDownload && onWifiOrEthernet != true) {
-          if (onWifiOrEthernet == null || SettingsSvc.settings.onlyWifiDownload.value) {
+          if (SettingsSvc.settings.onlyWifiDownload.value) {
             if (tempPath != null) AttachmentDownloader._ownedStagingPaths.remove(tempPath);
             _blockedByNetwork = true;
             cancel();
             AttachmentDownloader._removeFromQueue(this);
             return;
           }
-          if (resizeOnCellular) _requestedMaxSize = 1280;
+          if (onWifiOrEthernet == false && resizeOnCellular) _requestedMaxSize = 1280;
         }
       }
       if (_failed) return;

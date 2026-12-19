@@ -1,21 +1,30 @@
 import 'dart:async';
 
+import 'package:bluebubbles/app/components/custom_text_editing_controllers.dart';
 import 'package:bluebubbles/app/layouts/chat_creator/chat_creator.dart' show SelectedContact;
 import 'package:bluebubbles/app/layouts/chat_creator/chat_creator_controller.dart';
+import 'package:bluebubbles/app/state/chat_state.dart';
 import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/helpers/types/classes/chat_service_type.dart';
+import 'package:bluebubbles/services/backend/settings/settings_service.dart';
+import 'package:bluebubbles/services/isolates/global_isolate.dart';
+import 'package:bluebubbles/services/network/api/chat_api.dart';
 import 'package:bluebubbles/services/network/api/handle_api.dart';
 import 'package:bluebubbles/services/network/http_service.dart';
 import 'package:bluebubbles/services/ui/chat/chats_service.dart';
+import 'package:bluebubbles/services/ui/chat/conversation_view_controller.dart';
+import 'package:bluebubbles/services/ui/navigator/navigator_service.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart' hide Response;
 import 'package:get_it/get_it.dart';
 
 import 'helpers/test_database.dart';
 
 class _Handles extends Fake implements HandleApi {
-  final available = Completer<bool>();
+  late final available = Completer<bool>();
 
   @override
   Future<Response> handleiMessageState(String address, {CancelToken? cancelToken}) async => Response(
@@ -27,6 +36,88 @@ class _Handles extends Fake implements HandleApi {
 class _Chats extends ChatsService {
   @override
   Future<void> setAllInactive() async => activeChat = null;
+}
+
+class _SendingChats extends _Chats {
+  final lookup = Completer<Chat?>();
+  String? lookupGuid;
+
+  @override
+  Future<Chat?> fetchChat(String chatGuid, {withParticipants = true, withLastMessage = false}) {
+    lookupGuid = chatGuid;
+    return lookup.future;
+  }
+
+  @override
+  bool updateChat(Chat updated, {bool override = false, bool immediate = true}) => true;
+
+  @override
+  Future<void> setActiveChat(Chat chat, {bool clearNotifications = true}) async {
+    activeChat = _ChatState(chat);
+  }
+
+  @override
+  Future<void> setChatTextFieldText(Chat chat, String? value, {List<Run> runs = const []}) async {}
+
+  @override
+  Future<void> setChatTextFieldAttachments(Chat chat, List<String> value) async {}
+}
+
+class _ChatState extends Fake implements ChatState {
+  _ChatState(this.chat);
+
+  @override
+  final Chat chat;
+
+  @override
+  ConversationViewController? controller;
+
+  @override
+  void dispose() {}
+}
+
+class _ChatApi extends Fake implements ChatApi {
+  final List<({List<String> addresses, String? text, String service})> creations = [];
+
+  @override
+  Future<Response> create(List<String> addresses, String? message, String service, {CancelToken? cancelToken}) async {
+    creations.add((addresses: addresses, text: message, service: service));
+    return Response(
+      requestOptions: RequestOptions(path: '/chat/new'),
+      data: {'data': Chat(guid: '$service;-;${addresses.first}').toMap()},
+    );
+  }
+
+  @override
+  Future<Response> getMessages(String guid,
+          {String withQuery = '', String sort = 'DESC', int? before, int? after, int offset = 0,
+          int limit = 100, CancelToken? cancelToken}) async =>
+      Response(requestOptions: RequestOptions(path: ''), data: {'data': []});
+}
+
+class _SyncIsolate extends Fake implements GlobalIsolate {
+  @override
+  Future<T> send<T>(IsolateRequestType type, {dynamic input, Duration? customTimeout}) async {
+    final data = (input['chatsData'] as List).single as Map<String, dynamic>;
+    final id = Database.chats.put(Chat.fromMap(data));
+    return {'chatIds': [id], 'affectedHandleIds': <int>[]} as T;
+  }
+}
+
+class _Navigator extends NavigatorService {
+  @override
+  Future<void> pushAndRemoveUntil(BuildContext context, Widget widget, bool Function(Route) predicate,
+      {bool closeActiveChat = true, bool animate = true}) async {}
+}
+
+class _ConversationController extends ConversationViewController {
+  _ConversationController(super.chat);
+
+  @override
+  void onInit() {}
+
+  @override
+  void onClose() {}
 }
 
 void main() {
@@ -41,6 +132,7 @@ void main() {
     Database.reset();
     handles = _Handles();
     chats = _Chats();
+    GetIt.I.registerSingleton<SettingsService>(SettingsService()..settings = (Settings()..spellcheck.value = false));
     GetIt.I.registerSingleton<ChatsService>(chats);
     GetIt.I.registerSingleton<HttpService>(HttpService()..handle = handles);
     controller = ChatCreatorController();
@@ -49,6 +141,7 @@ void main() {
     controller.addressNode.dispose();
     controller.messageNode.dispose();
     controller.addressController.dispose();
+    await GetIt.I.unregister<SettingsService>();
     await GetIt.I.unregister<HttpService>();
     await GetIt.I.unregister<ChatsService>();
   });
@@ -98,5 +191,92 @@ void main() {
     handles.available.complete(false);
     expect(await checked, ChatServiceType.sms);
     expect(controller.selectedService.value.method, 'SMS');
+  });
+  testWidgets('availability change during server lookup keeps the original service decision', (tester) async {
+    await GetIt.I.unregister<ChatsService>();
+    final sendingChats = _SendingChats();
+    GetIt.I.registerSingleton<ChatsService>(sendingChats);
+    GetIt.I.registerSingleton<GlobalIsolate>(_SyncIsolate());
+    addTearDown(() async {
+      await GetIt.I.unregister<GlobalIsolate>();
+      Get.reset();
+    });
+    final api = _ChatApi();
+    GetIt.I<HttpService>().chat = api;
+    Get.put<NavigatorService>(_Navigator());
+    final conversation = _ConversationController(Chat(guid: 'iMessage;-;$phone'));
+    Get.put<ConversationViewController>(conversation, tag: conversation.chat.guid);
+    controller.textController = MentionTextEditingController(text: 'hello', focusNode: controller.messageNode);
+    final recipient = SelectedContact(displayName: phone, address: phone);
+    await controller.addSelected(recipient);
+    late BuildContext context;
+    await tester.pumpWidget(GetMaterialApp(home: Builder(builder: (ctx) {
+      context = ctx;
+      return const SizedBox();
+    })));
+
+    var sendCompleted = false;
+    Object? sendError;
+    controller.sendMessage(context).then((_) => sendCompleted = true, onError: (Object error) => sendError = error);
+    await tester.pump();
+    expect(sendingChats.lookupGuid, 'iMessage;-;$phone');
+    handles.available.complete(false);
+    await tester.pump();
+    expect(recipient.serviceType.value, ChatServiceType.sms);
+    expect(controller.selectedService.value, ChatServiceType.sms);
+    sendingChats.lookup.complete(Chat(guid: 'iMessage;-;$phone'));
+    await tester.pump();
+    expect(sendError, isNull);
+    expect(sendCompleted, isTrue, reason: 'Sending should complete after the server lookup resolves');
+
+    expect(api.creations, isEmpty);
+    expect(conversation.pendingSend?.text, 'hello');
+    controller.textController.dispose();
+  });
+
+  testWidgets('new SMS chat sends shared attachments without repeating creation text', (tester) async {
+    await GetIt.I.unregister<ChatsService>();
+    final sendingChats = _SendingChats();
+    GetIt.I.registerSingleton<ChatsService>(sendingChats);
+    GetIt.I.registerSingleton<GlobalIsolate>(_SyncIsolate());
+    addTearDown(() async {
+      await GetIt.I.unregister<GlobalIsolate>();
+      Get.reset();
+    });
+    final api = _ChatApi();
+    GetIt.I<HttpService>().chat = api;
+    Get.put<NavigatorService>(_Navigator());
+    final file = PlatformFile(name: 'photo.jpg', size: 42, path: '/shared/photo.jpg');
+    controller.addressNode.dispose();
+    controller.messageNode.dispose();
+    controller.addressController.dispose();
+    controller = ChatCreatorController(initialAttachments: [file]);
+    controller.textController = MentionTextEditingController(text: 'shared text', focusNode: controller.messageNode);
+    controller.selectedService.value = ChatServiceType.sms;
+    final recipient = SelectedContact(displayName: phone, address: phone)..serviceType.value = ChatServiceType.sms;
+    controller.selectedContacts.add(recipient);
+    final conversation = _ConversationController(Chat(guid: 'SMS;-;$phone'));
+    Get.put<ConversationViewController>(conversation, tag: conversation.chat.guid);
+    late BuildContext context;
+    await tester.pumpWidget(GetMaterialApp(home: Builder(builder: (ctx) {
+      context = ctx;
+      return const SizedBox();
+    })));
+
+    var sendCompleted = false;
+    Object? sendError;
+    controller.sendMessage(context).then((_) => sendCompleted = true, onError: (Object error) => sendError = error);
+    await tester.pump();
+    sendingChats.lookup.complete(null);
+    await tester.pump();
+    expect(sendError, isNull);
+    expect(sendCompleted, isTrue, reason: 'Sending should complete after the server lookup resolves');
+
+    expect(api.creations.single.text, 'shared text');
+    expect(api.creations.single.service, 'SMS');
+    expect(conversation.pendingSend?.text, '');
+    expect(conversation.pendingSend?.runs, isEmpty);
+    expect(conversation.pendingSend?.attachments, [file]);
+    controller.textController.dispose();
   });
 }

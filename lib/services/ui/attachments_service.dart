@@ -47,12 +47,16 @@ class AttachmentPreviewLoader {
   Worker? _policy;
   void Function()? _detach;
 
-  Object? load(Attachment attachment, {required void Function(PlatformFile) onComplete, bool explicit = false}) {
+  Object? load(Attachment attachment, {
+    required void Function(PlatformFile) onComplete,
+    void Function()? onError,
+    bool explicit = false,
+  }) {
     dispose();
-    return _start(attachment, onComplete, explicit);
+    return _start(attachment, onComplete, onError, explicit);
   }
 
-  Object? _start(Attachment attachment, void Function(PlatformFile) onComplete, bool explicit) {
+  Object? _start(Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError, bool explicit) {
     final content = AttachmentsSvc.getContent(attachment, autoDownload: true, isExplicitDownload: explicit);
     if (content is! AttachmentDownloadController) return content;
 
@@ -66,8 +70,9 @@ class AttachmentPreviewLoader {
       _detach = null;
       if (!content.blockedByNetwork) {
         dispose();
+        onError?.call();
       } else if (_network == null) {
-        _waitForNetwork(attachment, onComplete);
+        _waitForNetwork(attachment, onComplete, onError);
       }
     }
 
@@ -80,10 +85,10 @@ class AttachmentPreviewLoader {
     return attachment;
   }
 
-  void _waitForNetwork(Attachment attachment, void Function(PlatformFile) onComplete) {
+  void _waitForNetwork(Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError) {
     void resume() {
       if (_detach != null || _network == null) return;
-      final content = _start(attachment, onComplete, false);
+      final content = _start(attachment, onComplete, onError, false);
       if (content is PlatformFile) {
         dispose();
         onComplete(content);

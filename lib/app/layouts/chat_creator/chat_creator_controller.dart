@@ -504,7 +504,8 @@ class ChatCreatorController extends StatefulController {
 
       final participants =
           selectedContacts.map((c) => c.address.isEmail ? c.address : cleansePhoneNumber(c.address)).toList();
-      final method = selectedService.value.method;
+      final service = selectedService.value;
+      final method = service.method;
 
       final creationRoute = DialogRoute<void>(
         context: context,
@@ -536,13 +537,12 @@ class ChatCreatorController extends StatefulController {
         if (selectedContacts.length == 1) {
           final address = selectedContacts.first.address;
           serverChat = await ChatsSvc.fetchChat('$method;-;$address');
-          if (serverChat != null && !_chatMatchesService(serverChat)) serverChat = null;
+          if (serverChat != null && ChatServiceType.fromGuid(serverChat.guid) != service) serverChat = null;
         }
 
         if (serverChat == null) {
           // No existing chat found on the server — create one.
-          // Message has already been validated above; it is delivered as part of
-          // creation, so pendingSend must be skipped for this path.
+          // The text is delivered as part of creation; attachments must still be sent separately.
           final response = await HttpSvc.chat.create(participants, messageText, method);
           serverChat = Chat.fromMap(response.data['data'] as Map<String, dynamic>);
           messageSentWithChat = true;
@@ -640,13 +640,6 @@ class ChatCreatorController extends StatefulController {
       messagesService!.struct.addMessages(syncedMessages);
     }
 
-    // Ensure attachments are transferred to the active CVC (text is captured above).
-    if (activeController.value != null) {
-      if (activeController.value!.pickedAttachments.isEmpty && capturedAttachments.isNotEmpty) {
-        activeController.value!.pickedAttachments.value = capturedAttachments;
-      }
-    }
-
     final activeCVC = activeController.value!;
     final chat = resolvedChat;
 
@@ -657,13 +650,12 @@ class ChatCreatorController extends StatefulController {
 
     // Pre-queue the send so _SendAnimationState fires it as soon as it wires up
     // sendFunc — after the ConversationView frame builds and MessagesView has
-    // initialized its handlers. Only set when there is actual content to send,
-    // and when the message was not already sent as part of new chat creation.
-    if (hasContent && !messageSentWithChat) {
+    // initialized its handlers. Text already delivered during creation must not be sent again.
+    if (capturedAttachments.isNotEmpty || (capturedText.isNotEmpty && !messageSentWithChat)) {
       activeCVC.pendingSend = SendData(
         attachments: capturedAttachments,
-        text: capturedText,
-        runs: capturedRuns,
+        text: messageSentWithChat ? '' : capturedText,
+        runs: messageSentWithChat ? [] : capturedRuns,
         subject: '',
         replyGuid: activeCVC.replyToMessage?.message.threadOriginatorGuid ?? activeCVC.replyToMessage?.message.guid,
         replyPart: activeCVC.replyToMessage?.partIndex,

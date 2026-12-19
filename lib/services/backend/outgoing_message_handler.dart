@@ -764,8 +764,6 @@ class OutgoingMessageHandler {
       final messages = <Message>[m..text = mainText];
       if (!isNullOrEmpty(secondaryText)) {
         final secondary = Message(
-          // WorkManager can redeliver the whole reply, including this split-off part.
-          guid: '${m.guid}-1',
           text: secondaryText,
           threadOriginatorGuid: m.threadOriginatorGuid,
           threadOriginatorPart: '${m.threadOriginatorPart ?? 0}:0:0',
@@ -775,6 +773,7 @@ class OutgoingMessageHandler {
           isFromMe: true,
           handleId: 0,
         );
+        secondary.generateTempGuid();
         messages.add(secondary);
       }
       return messages;

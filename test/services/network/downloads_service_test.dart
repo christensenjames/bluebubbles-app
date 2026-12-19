@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show IOOverrides;
 
 import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/env.dart';
 import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/reaction/sticker_tapback_image.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/attachment/sticker_holder.dart';
 import 'package:bluebubbles/app/state/chat_state.dart';
 import 'package:bluebubbles/app/state/message_state.dart';
+import 'package:bluebubbles/app/state/message_state_scope.dart';
 import 'package:bluebubbles/database/models.dart';
 import 'package:bluebubbles/helpers/types/constants.dart';
 import 'package:bluebubbles/services/backend/actions/attachment_actions.dart';
@@ -16,7 +19,8 @@ import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart' show Icons, MaterialApp, Center;
+import 'package:flutter/material.dart'
+    show Icons, MaterialApp, Center, SizedBox, ValueKey, Size, RawImage, Image, FileImage;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
 import 'package:get_it/get_it.dart';
@@ -96,6 +100,25 @@ void main() {
       expect(rig.requests.single.maxSize, 1280);
       await rig.requests.single.finish();
       await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('failed connectivity check still downloads an automatic image when Wi-Fi only is off', () async {
+      final rig = _Rig(checkConnectivity: () async => throw Exception('connectivity unavailable'));
+      final controller = rig.begin();
+      await rig.until(() => rig.requests.isNotEmpty || controller.cancelled);
+      expect(rig.requests, hasLength(1));
+      expect(rig.requests.single.maxSize, isNull);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('failed connectivity check blocks an automatic image when Wi-Fi only is on', () async {
+      final rig = _Rig(checkConnectivity: () async => throw Exception('connectivity unavailable'));
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final controller = rig.begin();
+      await rig.until(() => controller.cancelled);
+      expect(controller.blockedByNetwork, isTrue);
+      expect(rig.requests, isEmpty);
     });
 
     test('promotion before sizing issues one full-size request and one completion', () async {
@@ -454,6 +477,123 @@ void main() {
         rig.requests.single.response.completeError(Exception('cancel test request'));
         await tester.pump();
       }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+    });
+
+    testWidgets('a placed sticker measures and draws its converted sibling without the original', (tester) async {
+      final rig = _Rig();
+      final attachment = rig.attachment
+        ..id = 1
+        ..mimeType = 'image/heic-sequence'
+        ..transferName = 'sticker.heic'
+        ..stickerPlacement = {
+          'xScalar': 0.5,
+          'yScalar': 0.5,
+          'scale': 1.0,
+          'rotation': 0.0,
+          'parentPreviewWidth': 100.0,
+        };
+      final converted = File(attachment.convertedPath);
+      converted.parent.createSync(recursive: true);
+      converted.writeAsBytesSync(base64Decode(_pixelPng));
+      final message = Message(guid: 'sticker-message')..dbAttachments.add(attachment);
+      final state = MessageState(Message(guid: 'parent'));
+      await tester.pumpWidget(MaterialApp(
+        home: MessageStateScope(
+          messageState: state,
+          child: StickerHolder(stickerMessages: [message], controller: _FakeConversationController(), placed: true),
+        ),
+      ));
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (state.stickerSizes.isEmpty && DateTime.now().isBefore(deadline)) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+        await tester.pump();
+      }
+      final provider = tester.widget<Image>(find.byType(Image)).image as FileImage;
+      expect(provider.file.path, converted.path);
+      expect(state.stickerSizes[attachment.guid], const Size(1, 1));
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
+      expect(rig.requests, isEmpty);
+    });
+
+    testWidgets('a placed sticker resumes on Wi-Fi and becomes visible', (tester) async {
+      var network = ConnectivityResult.mobile;
+      final rig = _Rig(checkConnectivity: () async => [network]);
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment.stickerPlacement = {
+        'xScalar': 0.5,
+        'yScalar': 0.5,
+        'scale': 1.0,
+        'rotation': 0.0,
+        'parentPreviewWidth': 100.0,
+      };
+      final stickerId = Database.attachments.put(rig.attachment);
+      final message = Message(guid: 'sticker-message')..dbAttachments.add(rig.attachment);
+      await IOOverrides.runZoned(() async {
+        await tester.pumpWidget(MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 100,
+              height: 100,
+              child: StickerHolder(stickerMessages: [message], controller: _FakeConversationController(), placed: true),
+            ),
+          ),
+        ));
+        await tester.pump();
+      }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+      await tester.runAsync(() => rig.until(() => changes.hasListener));
+      expect(rig.requests, isEmpty);
+      network = ConnectivityResult.wifi;
+      changes.add([network]);
+      await tester.runAsync(() async {
+        await rig.until(() => rig.requests.isNotEmpty);
+        await rig.requests.single.finish(bytes: base64Decode(_pixelPng));
+      });
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (rig.service.downloaders.isNotEmpty && DateTime.now().isBefore(deadline)) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+      }
+      expect(rig.service.downloaders, isEmpty);
+      await tester.pump();
+      expect(find.byKey(ValueKey(stickerId)), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      expect(changes.hasListener, isFalse);
+    });
+
+    testWidgets('removing a blocked placed sticker stops its pending retry', (tester) async {
+      final rig = _Rig();
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      rig.attachment
+        ..id = 1
+        ..stickerPlacement = {
+          'xScalar': 0.5,
+          'yScalar': 0.5,
+          'scale': 1.0,
+          'rotation': 0.0,
+          'parentPreviewWidth': 100.0,
+        };
+      final message = Message(guid: 'sticker-message')..dbAttachments.add(rig.attachment);
+      final controller = _FakeConversationController();
+      await IOOverrides.runZoned(() async {
+        await tester.pumpWidget(MaterialApp(
+          home: StickerHolder(stickerMessages: [message], controller: controller, placed: true),
+        ));
+        await tester.pump();
+      }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+      await tester.runAsync(() => rig.until(() => changes.hasListener));
+      await tester.pumpWidget(MaterialApp(
+        home: StickerHolder(stickerMessages: const [], controller: controller, placed: true),
+      ));
+      expect(changes.hasListener, isFalse);
+      SettingsSvc.settings.onlyWifiDownload.value = false;
+      await tester.pump();
+      expect(rig.requests, isEmpty);
     });
 
     test('a blocked card resumes on Ethernet without retaining its canceled download', () async {
@@ -909,6 +1049,7 @@ void main() {
   });
 }
 
+const _pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 const _resizedBytes = 3;
 const _fullBytes = 10;
 
@@ -944,10 +1085,10 @@ class _Request {
   final bool original;
   final Completer<Response> response = Completer<Response>();
 
-  Future<void> finish({bool resized = false}) async {
+  Future<void> finish({bool resized = false, List<int>? bytes}) async {
     final file = File(savePath);
     await file.parent.create(recursive: true);
-    await file.writeAsBytes(List.filled(resized ? _resizedBytes : _fullBytes, 1));
+    await file.writeAsBytes(bytes ?? List.filled(resized ? _resizedBytes : _fullBytes, 1));
     response.complete(Response(
       requestOptions: RequestOptions(path: guid),
       statusCode: 200,
@@ -1037,6 +1178,8 @@ class _Rig {
     expect(attachment.isDownloaded, isTrue);
   }
 }
+
+class _FakeConversationController extends Fake implements ConversationViewController {}
 
 class _FakeConnectivity extends ConnectivityPlatform {
   _FakeConnectivity(this._check);
