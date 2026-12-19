@@ -223,6 +223,8 @@ class AttachmentDownloadController extends GetxController {
   bool _suppressAutoSave;
   bool _deferred = false;
   bool _cancelled = false;
+  bool _blockedByNetwork = false;
+  bool get blockedByNetwork => current._blockedByNetwork;
   AttachmentDownloadController? _replacement;
   AttachmentDownloadController get current => _replacement?.current ?? this;
   bool get cancelled => current._cancelled;
@@ -424,6 +426,7 @@ class AttachmentDownloadController extends GetxController {
         if (!_isExplicitDownload && onWifiOrEthernet != true) {
           if (onWifiOrEthernet == null || SettingsSvc.settings.onlyWifiDownload.value) {
             if (tempPath != null) AttachmentDownloader._ownedStagingPaths.remove(tempPath);
+            _blockedByNetwork = true;
             cancel();
             AttachmentDownloader._removeFromQueue(this);
             return;

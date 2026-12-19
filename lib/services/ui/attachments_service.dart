@@ -41,6 +41,73 @@ class AttachmentWithProgress {
   AttachmentWithProgress(this.file, this.progress);
 }
 
+/// A card can outlive the network that prevented its preview from downloading.
+class AttachmentPreviewLoader {
+  StreamSubscription<List<ConnectivityResult>>? _network;
+  Worker? _policy;
+  void Function()? _detach;
+
+  Object? load(Attachment attachment, {required void Function(PlatformFile) onComplete, bool explicit = false}) {
+    dispose();
+    return _start(attachment, onComplete, explicit);
+  }
+
+  Object? _start(Attachment attachment, void Function(PlatformFile) onComplete, bool explicit) {
+    final content = AttachmentsSvc.getContent(attachment, autoDownload: true, isExplicitDownload: explicit);
+    if (content is! AttachmentDownloadController) return content;
+
+    void complete(PlatformFile file) {
+      _detach = null;
+      dispose();
+      onComplete(file);
+    }
+
+    void failed() {
+      _detach = null;
+      if (!content.blockedByNetwork) {
+        dispose();
+      } else if (_network == null) {
+        _waitForNetwork(attachment, onComplete);
+      }
+    }
+
+    content.completeFuncs.add(complete);
+    content.errorFuncs.add(failed);
+    _detach = () {
+      content.current.completeFuncs.remove(complete);
+      content.current.errorFuncs.remove(failed);
+    };
+    return attachment;
+  }
+
+  void _waitForNetwork(Attachment attachment, void Function(PlatformFile) onComplete) {
+    void resume() {
+      if (_detach != null || _network == null) return;
+      final content = _start(attachment, onComplete, false);
+      if (content is PlatformFile) {
+        dispose();
+        onComplete(content);
+      }
+    }
+
+    _network = Connectivity().onConnectivityChanged.listen((results) {
+      if (AttachmentsService.isWifiOrEthernet(results)) resume();
+    }, onError: AttachmentsSvc._logConnectivityError);
+    _policy = ever(SettingsSvc.settings.onlyWifiDownload, (onlyWifi) {
+      if (!onlyWifi) resume();
+    });
+  }
+
+  void dispose() {
+    _detach?.call();
+    _detach = null;
+    _network?.cancel();
+    _network = null;
+    _policy?.dispose();
+    _policy = null;
+  }
+}
+
 class AttachmentsService extends GetxService {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   bool _wasOnUnmeteredNetwork = false;

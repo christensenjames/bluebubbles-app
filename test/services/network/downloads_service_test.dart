@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io' show IOOverrides;
 
 import 'package:bluebubbles/database/database.dart';
 import 'package:bluebubbles/env.dart';
+import 'package:bluebubbles/app/layouts/conversation_view/widgets/message/reaction/sticker_tapback_image.dart';
 import 'package:bluebubbles/app/state/chat_state.dart';
 import 'package:bluebubbles/app/state/message_state.dart';
 import 'package:bluebubbles/database/models.dart';
@@ -14,6 +16,7 @@ import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart' show Icons, MaterialApp, Center;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart' hide Response;
 import 'package:get_it/get_it.dart';
@@ -435,6 +438,77 @@ void main() {
       final state = messages.getAttachmentState('message-guid', rig.attachment.guid!)!;
       expect(state.activeDownload.value, isNull);
       expect(rig.service.getController(rig.attachment.guid), isNull);
+    });
+
+    testWidgets('tapping a blocked sticker requests the original on cellular', (tester) async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      await IOOverrides.runZoned(() async {
+        await tester.pumpWidget(MaterialApp(home: Center(child: StickerTapbackImage(attachment: rig.attachment))));
+        await tester.pump();
+        expect(rig.requests, isEmpty);
+        await tester.tap(find.byIcon(Icons.download_outlined));
+        await tester.pump();
+        expect(rig.requests.single.original, isTrue);
+        rig.service.clearControllerForGuid(rig.attachment.guid!);
+        rig.requests.single.response.completeError(Exception('cancel test request'));
+        await tester.pump();
+      }, fseGetType: (_, _) async => FileSystemEntityType.notFound);
+    });
+
+    test('a blocked card resumes on Ethernet without retaining its canceled download', () async {
+      var network = ConnectivityResult.mobile;
+      final rig = _Rig(checkConnectivity: () async => [network]);
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      final pending = preview.load(rig.attachment, onComplete: rig.completions.add);
+      expect(pending, isNot(isA<AttachmentDownloadController>()));
+      await rig.until(() => changes.hasListener);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.downloaders, isEmpty);
+      network = ConnectivityResult.ethernet;
+      changes.add([network]);
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isFalse);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+      expect(rig.completions.single.path, rig.attachment.path);
+      expect(changes.hasListener, isFalse);
+    });
+
+    test('turning off Wi-Fi only resumes a waiting preview without a connectivity change', () async {
+      final rig = _Rig();
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      addTearDown(preview.dispose);
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await rig.until(() => rig.service.downloaders.isEmpty);
+      SettingsSvc.settings.onlyWifiDownload.value = false;
+      await rig.until(() => rig.requests.isNotEmpty);
+      expect(rig.requests.single.original, isFalse);
+      await rig.requests.single.finish();
+      await rig.until(() => rig.completions.isNotEmpty);
+    });
+
+    test('disposing a waiting card removes its network and policy listeners', () async {
+      final rig = _Rig();
+      final changes = StreamController<List<ConnectivityResult>>.broadcast();
+      addTearDown(changes.close);
+      (ConnectivityPlatform.instance as _FakeConnectivity).changes = changes.stream;
+      SettingsSvc.settings.onlyWifiDownload.value = true;
+      final preview = AttachmentPreviewLoader();
+      preview.load(rig.attachment, onComplete: rig.completions.add);
+      await rig.until(() => changes.hasListener);
+      preview.dispose();
+      expect(changes.hasListener, isFalse);
+      SettingsSvc.settings.onlyWifiDownload.value = false;
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.requests, isEmpty);
+      expect(rig.service.downloaders, isEmpty);
     });
 
     test('forced preview auto-download cannot bypass Wi-Fi only for non-images', () async {
@@ -968,6 +1042,10 @@ class _FakeConnectivity extends ConnectivityPlatform {
   _FakeConnectivity(this._check);
 
   final Future<List<ConnectivityResult>> Function() _check;
+  Stream<List<ConnectivityResult>> changes = const Stream.empty();
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged => changes;
 
   @override
   Future<List<ConnectivityResult>> checkConnectivity() => _check();
