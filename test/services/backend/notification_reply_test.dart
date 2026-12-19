@@ -72,19 +72,28 @@ void main() {
   });
   tearDown(() => GetIt.I.unregister<SharedPreferencesService>());
 
-  Future<bool> reply(String id, {String text = 'ok'}) => handlers.handle(const MethodCall('ReplyChat'), {
+  Future<bool> reply(String? id, {String text = 'ok'}) => handlers.handle(const MethodCall('ReplyChat'), {
         'chatGuid': chatGuid,
         'messageGuid': 'incoming',
         'text': text,
-        'replyId': id,
+        'replyId': ?id,
       });
 
   test('two identical notification replies send twice but redelivery of the same submission does not', () async {
     expect(await reply('first'), isTrue);
     expect(await reply('second'), isTrue);
+    expect(await reply('first'), isTrue);
     expect(await reply('second'), isTrue);
     expect(sent, ['ok', 'ok']);
     expect(Database.messages.getAll().map((m) => m.guid), unorderedEquals(['sent-1', 'sent-2']));
+  });
+
+  test('pre-upgrade work recognizes the old reply record without suppressing a new submission', () async {
+    await PrefsSvc.i.setString('recent-reply', 'incoming/ok');
+    expect(await reply(null), isTrue);
+    expect(await reply('new'), isTrue);
+    expect(await reply(null), isTrue);
+    expect(sent, ['ok']);
   });
 
   test('offline retries keep a single failed reply and recovery replaces that same bubble', () async {

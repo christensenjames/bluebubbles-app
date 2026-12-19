@@ -15,6 +15,8 @@ class ReplyToMessageState {
 class SharedPreferencesMessagingActions {
   static const String _lastOpenedChatKey = 'lastOpenedChat';
   static const String _recentReplyKey = 'recent-reply';
+  static const String _completedReplyIdsKey = 'completed-notification-replies';
+  static const int _completedReplyLimit = 64;
   static const String _replyToMessagePrefix = 'replyToMessage';
   static const String _replyToMessagePartPrefix = 'replyToMessagePart';
   static const String _replyToMessagePickedAtPrefix = 'replyToMessagePickedAt';
@@ -233,7 +235,14 @@ class SharedPreferencesMessagingActions {
     );
   }
 
-  String? get recentReplyKey => service.i.getString(_recentReplyKey);
+  bool hasCompletedReply(String key) =>
+      service.i.getString(_recentReplyKey) == key ||
+      (service.i.getStringList(_completedReplyIdsKey)?.contains(key) ?? false);
 
-  Future<void> setRecentReplyKey(String key) => service.i.setString(_recentReplyKey, key);
+  Future<void> recordCompletedReply(String key) {
+    // Pre-upgrade work uses messageGuid/text. Don't retain a history of message bodies.
+    if (key.contains('/')) return service.i.setString(_recentReplyKey, key);
+    final ids = service.i.getStringList(_completedReplyIdsKey) ?? const <String>[];
+    return service.i.setStringList(_completedReplyIdsKey, [key, ...ids.take(_completedReplyLimit - 1)]);
+  }
 }

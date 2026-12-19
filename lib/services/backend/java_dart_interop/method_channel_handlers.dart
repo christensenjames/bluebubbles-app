@@ -259,7 +259,7 @@ class MethodChannelHandlers {
     final replyId = data['replyId'] as String?;
     // Work enqueued before the upgrade only has the old message/text key.
     final replyKey = replyId ?? '${data['messageGuid']}/${data['text']}';
-    if (PrefsSvc.messaging.recentReplyKey == replyKey) {
+    if (PrefsSvc.messaging.hasCompletedReply(replyKey)) {
       Logger.info('Ignoring duplicate reply for message ${data['messageGuid']}');
       return _ok();
     }
@@ -303,7 +303,7 @@ class MethodChannelHandlers {
       return _failNoRetry('Reply failed: $e');
     }
 
-    await PrefsSvc.messaging.setRecentReplyKey(replyKey);
+    await PrefsSvc.messaging.recordCompletedReply(replyKey);
 
     // The send takes seconds; a message that arrived meanwhile must stay unread.
     final latest = Chat.getMessages(chat, limit: 1).firstOrNull;
