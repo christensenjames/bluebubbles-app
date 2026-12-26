@@ -92,7 +92,7 @@ class DeleteNotificationHandler: MethodCallHandlerImpl() {
                 notificationManager.cancel(notification.tag, notificationId)
             }
 
-            // Cancelling a summary also cancels all its remaining children.
+            // Canceling a summary also cancels all its remaining children.
             if (notificationManager.activeNotifications.none {
                     it.tag == tag && it.id != notificationId && it.id != 0
                 }) {

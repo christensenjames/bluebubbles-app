@@ -600,7 +600,7 @@ class MessagesService extends GetxController {
     if (content is Attachment) {
       if (attachment.guid?.startsWith('temp') ?? false) return;
       final messageError = struct.getMessage(messageGuid)?.error ?? 0;
-      if (messageError != 0) return;
+      if (messageError != 0 && !checkNetwork) return;
 
       if (await AttachmentsSvc.canAutoDownload(requestStoragePermission: !checkNetwork)) {
         if (!identical(messageStates[messageGuid], msgState) || attState.transferState.value != ts) return;

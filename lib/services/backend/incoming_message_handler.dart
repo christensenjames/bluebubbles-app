@@ -309,6 +309,10 @@ class IncomingMessageHandler {
     final message = payload.message;
     if (payload.tempGuid != null &&
         (message.isFromMe != true || (message.guid?.trim().isEmpty ?? true) || message.isSending)) {
+      Logger.warn(
+        'Dropping ${payload.type.name} for ${payload.tempGuid}: guid=${message.guid} isFromMe=${message.isFromMe}',
+        tag: _tag,
+      );
       return;
     }
     switch (payload.type) {
@@ -584,7 +588,7 @@ class IncomingMessageHandler {
 
     final outgoingSwap = tempGuid != null && existing.guid == tempGuid && existing.isSending;
 
-    // 3. Complete any pending send-progress tracker.
+    // 3. Settle the send only now, so a parked update doesn't count as its confirmation.
     if (tempGuid != null && GetIt.I.isRegistered<OutgoingMessageHandler>()) {
       OutgoingMsgHandler.completeSendProgressIfExists(tempGuid, Origin.incomingMessageHandler);
     }

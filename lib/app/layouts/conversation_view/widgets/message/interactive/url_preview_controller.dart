@@ -650,7 +650,7 @@ class UrlPreviewController {
         msg.dbAttachments.firstWhereOrNull((e) => e.transferName?.contains("pluginPayloadAttachment") ?? false);
     if (attachment == null) return false;
 
-    // `getContent` returns a ready `PlatformFile` synchronously when the
+    // `_preview.load` returns a ready `PlatformFile` synchronously when the
     // attachment is already on disk, and calls `onComplete` later when it had
     // to download it. That split is exactly the animation rule: a card scrolled
     // into view already has its picture, while one that lands while the user is

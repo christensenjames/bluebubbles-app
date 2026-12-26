@@ -116,8 +116,9 @@ class FirebaseDatabaseService extends GetxService {
 
   /// Fetch the new server URL from the Firebase Database
   ///
-  /// The fetched URL is always saved with `force: true`, which restarts the socket
-  /// as a side effect. Callers that restart the socket themselves should pass
+  /// The fetched URL is saved with `force: true`, which restarts the socket as a side effect, unless the server
+  /// settings changed during the fetch: then it is discarded and null is returned.
+  /// Callers that restart the socket themselves should pass
   /// [restartSocket] as false so the connection isn't torn down twice in a row.
   Future<String?> fetchNewUrl({bool restartSocket = true}) async {
     // Make sure setup is complete and we have valid data

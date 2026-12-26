@@ -99,6 +99,9 @@ class InternalIntentReceiver: BroadcastReceiver() {
                             e.printStackTrace()
                         }
                     }
+                    // Render the reply as undelivered when the Dart work did not succeed.
+                    // Showing it as a normal sent message would tell the user their reply
+                    // went through when it never left the device — silent message loss.
                     messagingStyle.addMessage(Notification.MessagingStyle.Message(
                         if (succeeded) replyText else "⚠ Not sent: $replyText",
                         System.currentTimeMillis(),

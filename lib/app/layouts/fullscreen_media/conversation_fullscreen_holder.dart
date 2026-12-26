@@ -498,7 +498,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                       onTap: () {
                         final AttachmentDownloadController _content = content;
                         if (_content.state.value != AttachmentDownloadState.error) return;
-                        content = AttachmentDownloader.startDownload(
+                        setState(() => content = AttachmentDownloader.startDownload(
                           _content.attachment,
                           isExplicitDownload: true,
                           onComplete: (file) {
@@ -506,7 +506,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                               content = file;
                             });
                           },
-                        );
+                        ));
                       },
                       child: Padding(
                         padding: const EdgeInsets.all(20.0),
@@ -540,7 +540,7 @@ class ConversationFullscreenHolderState extends State<ConversationFullscreenHold
                               isError ? const SizedBox(height: 10) : const SizedBox(height: 5),
                               Text(
                                 isError
-                                    ? "Failed to download!"
+                                    ? (_content.blockedByNetwork ? "Tap to download" : "Failed to download!")
                                     : isProcessing
                                         ? "Processing"
                                         : isQueued

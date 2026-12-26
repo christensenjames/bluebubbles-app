@@ -166,7 +166,10 @@ class ChatCreatorController extends StatefulController {
     return service == selected || (selected == ChatServiceType.sms && service == ChatServiceType.rcs);
   }
 
-  bool _allowsExistingChat(Chat chat) => !_manualSms || ChatServiceType.fromGuid(chat.guid) == selectedService.value;
+  /// Newer macOS servers give every chat an `any;` GUID, which doesn't name a service.
+  bool _canUseService(Chat chat, ChatServiceType service) => chat.guid.startsWith('any;') || chat.service == service;
+
+  bool _allowsExistingChat(Chat chat) => !_manualSms || _canUseService(chat, selectedService.value);
 
   /// Returns true if [c] has at least one address type valid for the selected service.
   /// SMS/RCS only support phone numbers; iMessage supports both phone and email.
@@ -553,7 +556,7 @@ class ChatCreatorController extends StatefulController {
         if (selectedContacts.length == 1) {
           final address = selectedContacts.first.address;
           serverChat = await ChatsSvc.fetchChat('$method;-;$address');
-          if (serverChat != null && ChatServiceType.fromGuid(serverChat.guid) != service) serverChat = null;
+          if (serverChat != null && !_canUseService(serverChat, service)) serverChat = null;
         }
 
         if (serverChat == null) {

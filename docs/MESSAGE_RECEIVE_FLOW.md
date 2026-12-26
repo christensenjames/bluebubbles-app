@@ -68,6 +68,7 @@ Calling `handle(payload, {front})` enqueues the payload. Passing `front: true` j
 Routing by `MessageEventType`:
 - `MessageEventType.newMessage` → `_processNewMessage(payload)`
 - `MessageEventType.updatedMessage` → `_processUpdatedMessage(payload)`
+- A payload with a `tempGuid` that isn't from this account, or has no real GUID, is logged and dropped.
 
 **Key file:** `lib/services/backend/incoming_message_handler.dart`
 
@@ -112,20 +113,20 @@ Routing by `MessageEventType`:
 
 **`_processUpdatedMessage(IncomingPayload)`:**
 
-1. **Complete send-progress tracker** — if `tempGuid` is set (same as new-message step 6).
+1. **Locate existing DB record** — tries `tempGuid` first (outgoing echo), then the real GUID.
 
-2. **Locate existing DB record** — tries `tempGuid` first (outgoing echo), then the real GUID.
+2. **Out-of-order buffering** — if no DB record exists yet, parks the payload via `_parkPendingUpdate()` (which re-checks the DB for a race and replaces any pending entry for the same GUID). A matching `new-message` flushes it; eviction at the 500-item cap or expiration after 10 seconds requests a catch-up sync. A resent group photo also stops here.
 
-3. **Out-of-order buffering** — if no DB record exists yet, parks the payload via `_parkPendingUpdate()` (which re-checks the DB for a race and replaces any pending entry for the same GUID). A matching `new-message` flushes it; eviction at the 500-item cap or expiration after 10 seconds requests a catch-up sync.
+3. **Complete send-progress tracker** — if `tempGuid` is set (same as new-message step 6).
 
 4. **Chat hydration** — calls `_hydrateChat()`, same as new-message step 3.
 
-5. **Persist GUID swap / field update** — calls `_replaceMessage()`, which resolves to `Message.replaceMessage()` (`lib/database/io/message.dart`) → `MessageInterface.replaceMessage()`, handling the case where the real GUID is already present due to a parallel delivery (see `docs/MESSAGE_SEND_FLOW.md`).
+5. **Persist GUID swap / field update** — calls `_replaceMessage()`, which resolves to `Message.replaceMessage()` (`lib/database/io/message.dart`) → `MessageInterface.replaceMessage()`, handling the case where the real GUID is already present due to a parallel delivery (see `docs/MESSAGE_SEND_FLOW.md`). An outgoing swap that wasn't written is tried once more; if it still isn't, processing stops and the pending row stays.
 
 6. **Persist attachment GUID swaps** — `_replaceAttachments()` matches incoming attachments to local records and handles collisions when a parallel delivery already saved the real GUID.
 
 7. **Drive UI reactivity — gated on `!isIsolate`:**
-   - After all attachment swaps, `_processUpdatedMessage()` reloads `saved` with `Message.findOne(guid: m.guid)`. If no record is found, it returns without updating the UI.
+   - After all attachment swaps, `_processUpdatedMessage()` reloads `saved` with `Message.findOne(guid: m.guid)`. If no record is found, or it is soft-deleted, it returns without updating the UI.
    - `_dispatchUpdatedMessage(c, saved, oldGuid: tempGuid)` emits `updated-message`. If a `MessagesService` is registered for the chat, it first calls `updateMessage(saved, oldGuid: tempGuid)` once for the whole batch. If the open view wasn't showing the message, it calls `addMissedMessage(saved)`, which adds it unless it's deleted or older than everything loaded. On Android another engine can save a message first (a push is saved by the main or worker engine, never a bubble's), so this engine's socket copy arrives as an update. On resume, Android also calls `addMissedFromDb()` for the active chat, which adds everything saved since the newest message showing, in one query in `GlobalIsolate` (`ChatInterface.getMessagesAsync(since:)`). This covers what a bubble missed while it was collapsed.
    - Calls `ChatsSvc.updateChat(c, override: true)` to refresh chat-list ordering.
    - Calls `ChatsSvc.updateChatLatestMessage(c.guid, saved)` only if `ChatState.latestMessage` still points to `saved.guid` or to the non-null `tempGuid`. This lets a confirmed send replace its pending preview without displacing a newer message.

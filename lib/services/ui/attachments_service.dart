@@ -57,7 +57,8 @@ class AttachmentPreviewLoader {
     return _start(attachment, onComplete, onError, explicit);
   }
 
-  Object? _start(Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError, bool explicit) {
+  Object? _start(
+      Attachment attachment, void Function(PlatformFile) onComplete, void Function()? onError, bool explicit) {
     final content = AttachmentsSvc.getContent(attachment, autoDownload: true, isExplicitDownload: explicit);
     if (content is! AttachmentDownloadController) return content;
 

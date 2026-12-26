@@ -114,6 +114,7 @@ class _ConversationController extends ConversationViewController {
   _ConversationController(super.chat);
 
   @override
+  // ignore: must_call_super
   void onInit() {}
 
   @override
@@ -200,6 +201,10 @@ void main() {
 
     expect(conversation.pendingSend?.text, '');
     expect(conversation.pendingSend?.attachments, [file]);
+
+    await share.removeSelected(share.selectedContacts.last);
+    expect(await share.findExistingChat(checkDeleted: true, update: false), isNull,
+        reason: 'Removing a person must drop the picked group');
   });
 
   test('automatic SMS selection can reuse an existing RCS conversation', () async {
@@ -228,6 +233,14 @@ void main() {
     await controller.onServiceChanged(ChatServiceType.iMessage);
     controller.selectedContacts.add(recipient);
     expect((await controller.findExistingChat(update: false))?.guid, imessage.guid);
+  });
+
+  test('explicit SMS reuses a chat whose any; GUID names no service', () async {
+    final chat = Chat(guid: 'any;-;$phone')..handles.add(Handle(address: phone));
+    chats.allChats.add(chat);
+    await controller.onServiceChanged(ChatServiceType.sms);
+    controller.selectedContacts.add(SelectedContact(displayName: phone, address: phone));
+    expect(await controller.findExistingChat(checkDeleted: true, update: false), same(chat));
   });
 
   test('automatic send reuses an SMS participant match while availability is pending', () async {
@@ -281,7 +294,11 @@ void main() {
 
     var sendCompleted = false;
     Object? sendError;
-    controller.sendMessage(context).then((_) => sendCompleted = true, onError: (Object error) => sendError = error);
+    controller.sendMessage(context).then((_) {
+      sendCompleted = true;
+    }, onError: (Object error) {
+      sendError = error;
+    });
     await tester.pump();
     expect(sendingChats.lookupGuid, 'iMessage;-;$phone');
     handles.available.complete(false);
@@ -329,7 +346,11 @@ void main() {
 
     var sendCompleted = false;
     Object? sendError;
-    controller.sendMessage(context).then((_) => sendCompleted = true, onError: (Object error) => sendError = error);
+    controller.sendMessage(context).then((_) {
+      sendCompleted = true;
+    }, onError: (Object error) {
+      sendError = error;
+    });
     await tester.pump();
     sendingChats.lookup.complete(null);
     await tester.pump();
