@@ -254,6 +254,11 @@ class IntentsService {
     }
   }
 
+  static Chat? findActiveChat(String guid) {
+    final chat = Chat.findOne(guid: guid);
+    return chat?.dateDeleted == null ? chat : null;
+  }
+
   Future<void> openChat(String? guid,
       {String? text, List<PlatformFile> attachments = const [], required bool isInitialIntent}) async {
     Logger.info("Handling open chat intent with guid: $guid", tag: "IntentsService");
@@ -285,9 +290,12 @@ class IntentsService {
     } else {
       Logger.debug("Opening existing chat (Attachments: ${attachments.length}; Text: ${text?.shorten(10) ?? 'N/A'})",
           tag: "IntentsService");
-      final chat = Chat.findOne(guid: guid);
+      final chat = findActiveChat(guid);
       if (chat == null) {
         Logger.debug("Chat not found with guid: $guid", tag: "IntentsService");
+        if (text != null || attachments.isNotEmpty) {
+          await openChat(null, text: text, attachments: attachments, isInitialIntent: isInitialIntent);
+        }
         return;
       }
 

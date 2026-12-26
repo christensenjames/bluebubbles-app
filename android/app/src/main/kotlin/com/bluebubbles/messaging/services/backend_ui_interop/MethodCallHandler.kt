@@ -29,6 +29,7 @@ import com.bluebubbles.messaging.services.system.OpenConversationNotificationSet
 import com.bluebubbles.messaging.services.system.OpenExistingContactRequestHandler
 import com.bluebubbles.messaging.services.system.PictureInPictureHandler
 import com.bluebubbles.messaging.services.system.PushShareTargetsHandler
+import com.bluebubbles.messaging.services.system.RemoveShareTargetsHandler
 import com.bluebubbles.messaging.services.system.SaveFileToDownloadsHandler
 import com.bluebubbles.messaging.services.system.StartGoogleDuoRequestHandler
 import com.bluebubbles.messaging.services.system.MemoryStatsHandler
@@ -64,6 +65,7 @@ class MethodCallHandler {
             UpdateNextRestartHandler.tag,
             BrowserLaunchRequestHandler.tag,
             PushShareTargetsHandler.tag,
+            RemoveShareTargetsHandler.tag,
             NewContactFormRequestHandler.tag,
             OpenExistingContactRequestHandler.tag,
             OpenCalendarRequestHandler.tag,
@@ -145,6 +147,7 @@ class MethodCallHandler {
             BrowserLaunchRequestHandler.tag -> BrowserLaunchRequestHandler().handleMethodCall(call, result, context)
             ClipboardHtmlHandler.tag -> ClipboardHtmlHandler().handleMethodCall(call, result, context)
             PushShareTargetsHandler.tag -> PushShareTargetsHandler().handleMethodCall(call, result, context)
+            RemoveShareTargetsHandler.tag -> RemoveShareTargetsHandler().handleMethodCall(call, result, context)
             NewContactFormRequestHandler.tag -> NewContactFormRequestHandler().handleMethodCall(call, result, context)
             OpenExistingContactRequestHandler.tag -> OpenExistingContactRequestHandler().handleMethodCall(call, result, context)
             OpenCalendarRequestHandler.tag -> OpenCalendarRequestHandler().handleMethodCall(call, result, context)

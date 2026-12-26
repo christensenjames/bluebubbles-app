@@ -28,6 +28,13 @@ class _GamePigeonState extends State<GamePigeon> with AutomaticKeepAliveClientMi
   iMessageAppData get data => widget.data;
   dynamic get file => File(content.path!);
   dynamic content;
+  final _preview = AttachmentPreviewLoader();
+
+  @override
+  void dispose() {
+    _preview.dispose();
+    super.dispose();
+  }
 
   @override
   bool get wantKeepAlive => true;
@@ -40,10 +47,10 @@ class _GamePigeonState extends State<GamePigeon> with AutomaticKeepAliveClientMi
     if (content is AttachmentWithProgress) content = (content as AttachmentWithProgress).file;
     if (content == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || content != null) return;
         final attachment = MessageStateScope.messageOf(context).dbAttachments.firstOrNull;
         if (attachment != null) {
-          content = AttachmentsSvc.getContent(attachment, autoDownload: true, onComplete: (file) {
+          content = _preview.load(attachment, onComplete: (file) {
             if (mounted) {
               setState(() {
                 content = file;

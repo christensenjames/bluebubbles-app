@@ -948,10 +948,13 @@ class ChatsService {
         final chatList = getSortedChats();
         final chatSnapshot = chatList.where((e) => !isNullOrEmpty(e.displayName ?? e.chatIdentifier)).take(4).toList();
         for (Chat c in chatSnapshot) {
+          final icon = await avatarAsBytes(chat: c, quality: 256);
+          // The chat may have been deleted while its avatar was loading.
+          if (IntentsService.findActiveChat(c.guid) == null) continue;
           await MethodChannelSvc.actions.pushShareTarget(
             title: c.getTitle(),
             guid: c.guid,
-            icon: await avatarAsBytes(chat: c, quality: 256),
+            icon: icon,
           );
         }
       });
@@ -1157,22 +1160,12 @@ class ChatsService {
       await Future.delayed(const Duration(milliseconds: 500));
     }
 
-    // Collect handle IDs before deleting the chat (handles are lazy-loaded via ToMany).
-    // Only include handles that are not shared with any other chat — if a handle
-    // participates in multiple chats, removing it would break those other chats.
-    List<int> handleIds = <int>[];
-    if (deleteHandles) {
-      final otherChats = allChats.where((c) => c.guid != chat.guid).toList();
-      final otherHandleIds = otherChats.expand((c) => c.handles).map((h) => h.id).whereType<int>().toSet();
-      handleIds = chat.handles.map((e) => e.id).whereType<int>().where((id) => !otherHandleIds.contains(id)).toList();
-    }
-
-    // Perform the actual DB deletion
     await ChatInterface.deleteChat(
       chatId: chat.id!,
-      handleIds: handleIds,
+      deleteHandles: deleteHandles,
       attachmentsPath: FilesystemSvc.attachmentsPath,
     );
+    if (Platform.isAndroid) await MethodChannelSvc.actions.removeShareTargets(guids: [chat.guid]);
     await _clearChatPrefs(chat.guid);
 
     // Remove from service state
@@ -1254,6 +1247,7 @@ class ChatsService {
     final chatGuids = chatStates.keys.toList();
 
     Database.resetMessagingData();
+    if (Platform.isAndroid) await MethodChannelSvc.actions.removeShareTargets();
     await FilesystemSvc.deleteCacheDirectories(keepUserAvatar: true);
 
     for (final guid in chatGuids) {
@@ -1287,6 +1281,7 @@ class ChatsService {
 
     // Perform the actual DB soft delete
     await ChatInterface.softDeleteChat(chatData: chat.toMap());
+    if (Platform.isAndroid) await MethodChannelSvc.actions.removeShareTargets(guids: [chat.guid]);
     chat.clearTranscript();
     // The DB row's draft is cleared, but this object can be reused if the chat comes back
     chat.textFieldText = null;

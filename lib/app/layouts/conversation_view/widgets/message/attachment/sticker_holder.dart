@@ -148,12 +148,9 @@ class _StickerHolderState extends State<StickerHolder> {
   /// This holder's sticker attachments, in the order their messages were sent, so later stickers draw on top
   List<Attachment> _stickers = const [];
 
-  /// Keys ([_keyOf]) of the stickers whose image is on disk, ready to draw
-  final Set<int> _ready = {};
+  final Map<int, String?> _ready = {};
 
-  /// Guids being downloaded, so an update doesn't add another callback to the same download. Keyed by guid rather
-  /// than [_keyOf], since the guid names the file being fetched.
-  final Set<String> _downloading = {};
+  final Map<String, AttachmentPreviewLoader> _downloads = {};
 
   /// Keys whose image has drawn, so a new provider for the same sticker (its moved file) doesn't pop it in again
   final Set<int> _shown = {};
@@ -182,6 +179,14 @@ class _StickerHolderState extends State<StickerHolder> {
     loadStickers();
   }
 
+  @override
+  void dispose() {
+    for (final loader in _downloads.values) {
+      loader.dispose();
+    }
+    super.dispose();
+  }
+
   Future<void> loadStickers() async {
     final epoch = DateTime.fromMillisecondsSinceEpoch(0);
     final messages = widget.stickerMessages.toList()
@@ -192,34 +197,45 @@ class _StickerHolderState extends State<StickerHolder> {
     // Rebuilt from the current messages each time, so a sticker that left (unsent, or moved to the other holder once
     // its placement arrived) stops drawing here. One per attachment row, in case two copies of a message link the same
     // one; each key draws one widget.
-    _stickers = <int, Attachment>{
+    final byId = <int, Attachment>{
       for (final message in messages)
         for (final attachment in message.dbAttachments)
           if (attachment.id != null &&
               attachment.guid != null &&
               (!widget.placed || StickerPlacement.tryParse(attachment.stickerPlacement) != null))
             attachment.id!: attachment,
-    }.values.toList();
-    _ready.retainAll(_stickers.map(_keyOf));
+    };
+    _stickers = byId.values.toList();
+    _ready.removeWhere((key, _) => !byId.containsKey(key));
+    final guids = _stickers.map((attachment) => attachment.guid!).toSet();
+    for (final guid in _downloads.keys.toList()) {
+      if (!guids.contains(guid)) _downloads.remove(guid)!.dispose();
+    }
 
-    for (final attachment in List.of(_stickers)) {
+    for (final attachment in byId.values) {
       final guid = attachment.guid!;
       final key = _keyOf(attachment);
-      if (_ready.contains(key) || _downloading.contains(guid)) continue;
+      if (_ready.containsKey(key) || _downloads.containsKey(guid)) continue;
       final exists = await FileSystemEntity.type(attachment.path) != FileSystemEntityType.notFound;
-      if (!mounted || _ready.contains(key) || _downloading.contains(guid)) continue;
+      if (!mounted || !_stickers.contains(attachment) || _ready.containsKey(key) || _downloads.containsKey(guid)) {
+        continue;
+      }
       if (exists) {
         _markReady(key, attachment);
       } else {
-        _downloading.add(guid);
-        AttachmentDownloader.startDownload(
+        final loader = AttachmentPreviewLoader();
+        _downloads[guid] = loader;
+        void complete(PlatformFile file) {
+          _downloads.remove(guid);
+          _markReady(key, attachment, file.path);
+        }
+
+        final content = loader.load(
           attachment,
-          onComplete: (_) {
-            _downloading.remove(guid);
-            _markReady(key, attachment);
-          },
-          onError: () => _downloading.remove(guid),
+          onComplete: complete,
+          onError: () => _downloads.remove(guid),
         );
+        if (content is PlatformFile) complete(content);
       }
     }
   }
@@ -228,9 +244,9 @@ class _StickerHolderState extends State<StickerHolder> {
   /// sticker here has been saved ([loadStickers] skips any that haven't), so it has a row.
   int _keyOf(Attachment attachment) => attachment.id!;
 
-  void _markReady(int key, Attachment attachment) {
+  void _markReady(int key, Attachment attachment, [String? resolvedPath]) {
     if (!mounted) return;
-    setState(() => _ready.add(key));
+    setState(() => _ready[key] = resolvedPath != null && resolvedPath != attachment.path ? resolvedPath : null);
     _measure(attachment);
   }
 
@@ -265,7 +281,7 @@ class _StickerHolderState extends State<StickerHolder> {
 
   @override
   Widget build(BuildContext context) {
-    final ready = _stickers.where((a) => _ready.contains(_keyOf(a))).toList();
+    final ready = _stickers.where((a) => _ready.containsKey(_keyOf(a))).toList();
     if (ready.isEmpty) return const SizedBox.shrink();
     if (widget.placed) return _buildPlaced(ready);
 
@@ -338,7 +354,8 @@ class _StickerHolderState extends State<StickerHolder> {
     );
   }
 
-  ImageProvider _provider(Attachment attachment, double scale) => FileImage(File(attachment.path), scale: scale);
+  ImageProvider _provider(Attachment attachment, double scale) =>
+      FileImage(File(_ready[_keyOf(attachment)] ?? attachment.path), scale: scale);
 
   Widget _image(
     Attachment attachment, [

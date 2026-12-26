@@ -9,9 +9,91 @@ import 'package:bluebubbles/services/services.dart';
 import 'package:bluebubbles/utils/logger/logger.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:dlibphonenumber/dlibphonenumber.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' as fc;
 import 'package:path/path.dart' as p;
+
+class PhoneHandleIndex {
+  final _byNumber = <String, List<Handle>>{};
+  final _internationalByLocal = <String, String?>{};
+  final _contactByLocal = <String, String?>{};
+  final _contactKeys = <String, (String, List<String>)>{};
+
+  static (String, PhoneNumber?) _indexKey(String number, [String? country]) {
+    final international = number.startsWith('+') || number.startsWith('00');
+    if (!international && (country == null || country.isEmpty)) return (number, null);
+    final util = PhoneNumberUtil.instance;
+    try {
+      final input = number.startsWith('00') ? '+${number.substring(2)}' : number;
+      final parsed = util.parse(input, international ? null : country!.toUpperCase());
+      if (international ? util.isPossibleNumber(parsed) : util.isValidNumber(parsed)) {
+        final e164 = util.format(parsed, PhoneNumberFormat.e164);
+        if (international ||
+            number == e164.substring(1) ||
+            number == util.getNationalSignificantNumber(parsed) ||
+            number == ContactV2.normalizePhoneNumber(util.format(parsed, PhoneNumberFormat.national))) {
+          return (e164, parsed);
+        }
+      }
+    } on NumberParseException {
+      return (number, null);
+    }
+    return (number, null);
+  }
+
+  static Iterable<String> _localForms(String international, PhoneNumber? parsed) sync* {
+    yield international.substring(1);
+    if (parsed == null) return;
+    final util = PhoneNumberUtil.instance;
+    final significant = util.getNationalSignificantNumber(parsed);
+    yield significant;
+    final national = ContactV2.normalizePhoneNumber(util.format(parsed, PhoneNumberFormat.national));
+    if (national != significant) yield national;
+  }
+
+  void add(Handle handle) {
+    final normalized = ContactV2.normalizePhoneNumber(handle.address);
+    if (normalized.isEmpty || normalized == '+') return;
+    final (number, parsed) = _indexKey(normalized, handle.country);
+    final handles = _byNumber.putIfAbsent(number, () => []);
+    handles.add(handle);
+    if (handles.length > 1 || !number.startsWith('+')) return;
+    for (final local in _localForms(number, parsed)) {
+      // Don't guess the country when different international numbers share a national form.
+      _internationalByLocal.update(local, (previous) => previous == number ? number : null, ifAbsent: () => number);
+    }
+  }
+
+  (String, List<String>)? addContactNumber(String normalized) {
+    if (!normalized.startsWith('+') && !normalized.startsWith('00')) return null;
+    return _contactKeys.putIfAbsent(normalized, () => _indexContact(normalized));
+  }
+
+  (String, List<String>) _indexContact(String normalized) {
+    final (number, parsed) = _indexKey(normalized);
+    if (!number.startsWith('+')) return (number, const []);
+    final locals = _localForms(number, parsed).where(_byNumber.containsKey).toList();
+    for (final local in locals) {
+      _contactByLocal.update(local, (previous) => previous == number ? number : null, ifAbsent: () => number);
+    }
+    return (number, locals);
+  }
+
+  Iterable<Handle> matches(String normalized) sync* {
+    final contact = addContactNumber(normalized);
+    final number = contact?.$1 ?? normalized;
+    yield* _byNumber[number] ?? const <Handle>[];
+    if (number.startsWith('+')) {
+      for (final local in contact!.$2) {
+        if (_contactByLocal[local] == number) yield* _byNumber[local]!;
+      }
+    } else {
+      final international = _internationalByLocal[number];
+      if (international != null) yield* _byNumber[international]!;
+    }
+  }
+}
 
 /// ContactV2Actions - Isolate-side logic for the new contact service
 /// All operations here run in the GlobalIsolate to prevent UI jank
@@ -19,56 +101,6 @@ import 'package:path/path.dart' as p;
 class ContactV2Actions {
   /// Completer to ensure syncContactsToHandles only runs once at a time
   static Completer<_ContactSyncStats>? _syncCompleter;
-
-  /// Generate multiple normalized variants of a phone number to handle country code mismatches
-  ///
-  /// Returns a set of normalized phone numbers including:
-  /// - The original normalized number (digits + plus sign only)
-  /// - Variant without country code (if one exists)
-  /// - Variant with country code removed but assuming it started with +
-  ///
-  /// This handles cases where:
-  /// - Contact has "1234567890" but Handle has "+11234567890"
-  /// - Contact has "+11234567890" but Handle has "1234567890"
-  /// - Works with any country code, not just +1
-  static Set<String> _getPhoneNumberVariants(String phone) {
-    final variants = <String>{};
-    final normalized = ContactV2.normalizePhoneNumber(phone);
-
-    if (normalized.isEmpty) return variants;
-
-    // Always include the base normalized version
-    variants.add(normalized);
-
-    // If it starts with +, add variant without the +
-    if (normalized.startsWith('+')) {
-      variants.add(normalized.substring(1));
-
-      // Also try removing common country codes (1-3 digits after +)
-      // Country codes can be 1-3 digits (e.g., +1, +44, +852, +1246)
-      for (int i = 1; i <= 3 && i < normalized.length; i++) {
-        final withoutCountryCode = normalized.substring(i + 1);
-        if (withoutCountryCode.isNotEmpty) {
-          variants.add(withoutCountryCode);
-        }
-      }
-    } else {
-      // If no +, try adding + and common country code lengths
-      // This handles cases where the stored number doesn't have + but the contact does
-      variants.add('+$normalized');
-
-      // Try removing 1-3 digit prefixes as potential country codes
-      for (int i = 1; i <= 3 && i < normalized.length; i++) {
-        final withoutPrefix = normalized.substring(i);
-        if (withoutPrefix.isNotEmpty) {
-          variants.add(withoutPrefix);
-          variants.add('+$withoutPrefix');
-        }
-      }
-    }
-
-    return variants;
-  }
 
   /// Fetch all contacts from device and match them to existing handles
   /// This is the main operation described in Section II.A of FR-1.md
@@ -217,7 +249,7 @@ class ContactV2Actions {
         final allHandles = handlesBox.getAll();
 
         final emailHandleMap = <String, List<Handle>>{};
-        final phoneHandleMap = <String, List<Handle>>{};
+        final phoneHandles = PhoneHandleIndex();
 
         for (final handle in allHandles) {
           final isEmail = handle.address.contains('@');
@@ -233,27 +265,13 @@ class ContactV2Actions {
               }
             }
           } else {
-            // For phones, generate all variants and map them
-            final variants = _getPhoneNumberVariants(handle.address);
-            for (final variant in variants) {
-              phoneHandleMap.putIfAbsent(variant, () => []).add(handle);
-            }
-
-            if (handle.formattedAddress != null) {
-              final formattedVariants = _getPhoneNumberVariants(handle.formattedAddress!);
-              for (final variant in formattedVariants) {
-                phoneHandleMap.putIfAbsent(variant, () => []).add(handle);
-              }
-            }
+            phoneHandles.add(handle);
           }
         }
 
-        Logger.info(
-            '[ContactV2] Built lookup maps: ${emailHandleMap.length} email keys, ${phoneHandleMap.length} phone variant keys');
-
-        final syncedContactIds = <String>{};
+        final contacts = <(Object, Set<String>)>[];
         for (final rawContact in [...deviceContacts, ...networkContacts]) {
-          // Normalize addresses
+          if (rawContact is fc.Contact && (rawContact.id == null || rawContact.displayName == null)) continue;
           final normalizedAddresses = <String>{};
 
           // Different data objects for desktop/mobile
@@ -263,6 +281,7 @@ class ContactV2Actions {
               final normalized = ContactV2.normalizePhoneNumber(phone.number);
               if (normalized.isNotEmpty) {
                 normalizedAddresses.add(normalized);
+                phoneHandles.addContactNumber(normalized);
               }
             }
 
@@ -279,6 +298,7 @@ class ContactV2Actions {
               final normalized = ContactV2.normalizePhoneNumber(phone.number);
               if (normalized.isNotEmpty) {
                 normalizedAddresses.add(normalized);
+                phoneHandles.addContactNumber(normalized);
               }
             }
 
@@ -291,8 +311,11 @@ class ContactV2Actions {
             }
           }
 
-          if (normalizedAddresses.isEmpty) continue;
+          if (normalizedAddresses.isNotEmpty) contacts.add((rawContact, normalizedAddresses));
+        }
 
+        final syncedContactIds = <String>{};
+        for (final (rawContact, normalizedAddresses) in contacts) {
           String contactId = "";
           String displayName = "";
           String? firstName, lastName, middleName, namePrefix, nameSuffix, nickname, company;
@@ -300,11 +323,6 @@ class ContactV2Actions {
           List<ContactEmail> contactEmails = [];
 
           if (rawContact is fc.Contact) {
-            if (rawContact.id == null || rawContact.displayName == null) {
-              // Skip contacts without ID or display name
-              continue;
-            }
-
             contactId = rawContact.id!;
             displayName = rawContact.displayName!;
 
@@ -423,14 +441,7 @@ class ContactV2Actions {
                 matchedHandles.addAll(handles);
               }
             } else {
-              // For phones, check all variants
-              final variants = _getPhoneNumberVariants(address);
-              for (final variant in variants) {
-                final handles = phoneHandleMap[variant];
-                if (handles != null) {
-                  matchedHandles.addAll(handles);
-                }
-              }
+              matchedHandles.addAll(phoneHandles.matches(address));
             }
           }
 

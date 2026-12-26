@@ -326,19 +326,14 @@ class NotificationsService {
           }
         }
         try {
-          await MethodChannelSvc.actions.createIncomingMessageNotification(
-            channelId: chat.isLikelySpam ? LIKELY_SPAM_CHANNEL : NEW_MESSAGE_CHANNEL,
-            chatId: chat.id,
-            chatGuid: guid,
-            chatIsGroup: isGroup,
-            chatTitle: title,
-            chatIcon: isGroup ? chatIcon : contactIcon,
+          await postIncomingMessageNotification(
+            chat: chat,
+            message: message,
+            title: title,
+            text: text,
             contactName: contactName,
-            contactAvatar: contactIcon,
-            messageGuid: message.guid!,
-            messageText: text,
-            messageDate: message.dateCreated!.millisecondsSinceEpoch,
-            messageIsFromMe: false,
+            chatIcon: isGroup ? chatIcon : contactIcon,
+            contactIcon: contactIcon,
             showReactionAction: showReactionAction,
             reactionType: reactionType,
             messageImagePath: messageImagePath,
@@ -353,6 +348,48 @@ class NotificationsService {
           }
         }
       }
+    }
+  }
+
+  Future<void> postIncomingMessageNotification({
+    required Chat chat,
+    required Message message,
+    required String title,
+    required String text,
+    required String contactName,
+    required Uint8List chatIcon,
+    required Uint8List contactIcon,
+    required bool showReactionAction,
+    required String reactionType,
+    String? messageImagePath,
+  }) async {
+    bool chatStillActive() {
+      final current = IntentsService.findActiveChat(chat.guid);
+      return current != null && current.id == chat.id;
+    }
+
+    if (!chatStillActive()) return;
+    await MethodChannelSvc.actions.createIncomingMessageNotification(
+      channelId: chat.isLikelySpam ? LIKELY_SPAM_CHANNEL : NEW_MESSAGE_CHANNEL,
+      chatId: chat.id,
+      chatGuid: chat.guid,
+      chatIsGroup: chat.isGroup,
+      chatTitle: title,
+      chatIcon: chatIcon,
+      contactName: contactName,
+      contactAvatar: contactIcon,
+      messageGuid: message.guid!,
+      messageText: text,
+      messageDate: message.dateCreated!.millisecondsSinceEpoch,
+      messageIsFromMe: false,
+      showReactionAction: showReactionAction,
+      reactionType: reactionType,
+      messageImagePath: messageImagePath,
+    );
+    final current = IntentsService.findActiveChat(chat.guid);
+    if (current == null || current.id != chat.id) {
+      if (current == null) await MethodChannelSvc.actions.removeShareTargets(guids: [chat.guid]);
+      await MethodChannelSvc.actions.deleteNotification(notificationId: chat.id!, tag: NEW_MESSAGE_TAG);
     }
   }
 
@@ -385,6 +422,16 @@ class NotificationsService {
     await createNotification(chat, message);
   }
 
+  int _faceTimeNotificationId(String callUuid) {
+    final numeric = callUuid.numericOnly();
+    if (numeric.isNotEmpty) return int.parse(numeric.substring(0, min(8, numeric.length)));
+    var hash = 0;
+    for (final unit in callUuid.codeUnits) {
+      hash = (31 * hash + unit) & 0x7fffffff;
+    }
+    return hash;
+  }
+
   Future<void> createIncomingFaceTimeNotification(
       String? callUuid, String caller, Uint8List? chatIcon, bool isAudio) async {
     // Set some notification defaults
@@ -403,11 +450,9 @@ class NotificationsService {
     } else if (kIsDesktop) {
       _lock.synchronized(() async => await showPersistentDesktopFaceTimeNotif(callUuid, caller, chatIcon, isAudio));
     } else {
-      final numeric = callUuid?.numericOnly();
       await MethodChannelSvc.actions.createIncomingFaceTimeNotification(
         channelId: FACETIME_CHANNEL,
-        notificationId:
-            numeric != null ? int.parse(numeric.substring(0, min(8, numeric.length))) : Random().nextInt(9998) + 1,
+        notificationId: callUuid != null ? _faceTimeNotificationId(callUuid) : Random().nextInt(9998) + 1,
         title: title,
         body: text,
         callerAvatar: chatIcon,
@@ -421,9 +466,8 @@ class NotificationsService {
     if (kIsDesktop) {
       await clearDesktopFaceTimeNotif(callUuid);
     } else if (!kIsWeb) {
-      final numeric = callUuid.numericOnly();
-      MethodChannelSvc.actions.deleteNotification(
-        notificationId: int.parse(numeric.substring(0, min(8, numeric.length))),
+      await MethodChannelSvc.actions.deleteNotification(
+        notificationId: _faceTimeNotificationId(callUuid),
         tag: NEW_FACETIME_TAG,
       );
     }

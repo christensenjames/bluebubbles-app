@@ -101,7 +101,7 @@ never produces a file left the card imageless with no way back — and because t
 early, "Refresh Preview" on such a message did *nothing at all*. `keepPayloadImage` is now
 `!artworkIsDeadEnd`, where a dead end is `force && !hasPayloadArtwork`.
 
-The `force` half is load-bearing. `AttachmentsSvc.getContent` returns a download controller and
+The `force` half is load-bearing. `AttachmentPreviewLoader.load` returns the bare attachment and
 calls `onComplete` later, so on the first build of a new message the artwork is almost never on
 hand yet. Treating that as "no artwork" would fetch the page's `og:image` for nearly every payload
 message, and `showsAppleImage` makes the downloaded image win over the artwork that lands a moment
@@ -144,7 +144,7 @@ instant rather than replaying every animation.
 The plugin payload's artwork is a **third** image path and needs its own flag. It is an attachment,
 not a URL, so it never touches `previewImagePath` and is rendered by its own branch in both skins —
 which is why it appeared with no animation at all until `appleImageFromDisk` existed.
-`AttachmentsSvc.getContent` draws exactly the right line for free: it returns a `PlatformFile`
+`AttachmentPreviewLoader.load` draws exactly the right line for free: it returns a `PlatformFile`
 synchronously when the file is already downloaded, and only calls `onComplete` when it actually had
 to fetch it. So the flag starts true (no animation) and is cleared in that callback.
 

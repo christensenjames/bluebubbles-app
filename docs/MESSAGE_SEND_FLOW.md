@@ -156,7 +156,9 @@ HTTP and socket events can race. A socket echo carrying a `tempGuid` can settle 
 
 Text and standalone attachment sends can produce a `"new-message"` socket event (or Firebase push on Android) with the real GUID and original `tempGuid`. Multipart socket events omit `tempGuid` on server f2e2286.
 
-`SocketService` routes this to `MessageHandlerSvc.handleEvent("new-message", data, source)` (`action_handler.dart`). The handler checks the payload for `tempGuid`:
+For a socket echo, `SocketService` calls `MessageHandlerSvc.handleSocketEvent("new-message", data)` (`action_handler.dart`). This wrapper calls `handleEvent("new-message", data, 'DartSocket')`. It catches `InvalidEventChat` and drops the echo if no chat has a usable GUID. If chats have usable GUIDs but none decodes successfully, the wrapper propagates a `FormatException` with the first decoder error's type and stack trace but no participant data.
+
+For a valid chat, `handleEvent()` checks the payload for `tempGuid`:
 
 - **If `tempGuid` is present:** The real GUID and the tempGuid are known. `IncomingMsgHandler.handle()` is called with the `tempGuid` set, which — inside `IncomingMessageHandler._processNewMessage()`/`_processUpdatedMessage()` — calls `OutgoingMsgHandler.completeSendProgressIfExists(tempGuid, Origin.incomingMessageHandler)`. This:
   - Removes the progress tracker from `_sendProgressTrackers`

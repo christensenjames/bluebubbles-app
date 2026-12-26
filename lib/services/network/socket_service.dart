@@ -358,10 +358,8 @@ class SocketService {
     // only listen to these events from socket on web/desktop (FCM handles on Android)
     if (kIsWeb || kIsDesktop) {
       _eventUnsubscribers.addAll([
-        s.on("group-name-change", (data) => MessageHandlerSvc.handleEvent("group-name-change", data, 'DartSocket')),
-        s.on("participant-removed", (data) => MessageHandlerSvc.handleEvent("participant-removed", data, 'DartSocket')),
-        s.on("participant-added", (data) => MessageHandlerSvc.handleEvent("participant-added", data, 'DartSocket')),
-        s.on("participant-left", (data) => MessageHandlerSvc.handleEvent("participant-left", data, 'DartSocket')),
+        for (final event in const ['group-name-change', 'participant-removed', 'participant-added', 'participant-left'])
+          s.on(event, (data) => MessageHandlerSvc.handleSocketEvent(event, data)),
         s.on("incoming-facetime",
             (data) => MessageHandlerSvc.handleEvent("incoming-facetime", jsonDecode(data), 'DartSocket')),
       ]);
@@ -370,8 +368,8 @@ class SocketService {
     _eventUnsubscribers.addAll([
       s.on("ft-call-status-changed",
           (data) => MessageHandlerSvc.handleEvent("ft-call-status-changed", data, 'DartSocket')),
-      s.on("new-message", (data) => MessageHandlerSvc.handleEvent("new-message", data, 'DartSocket')),
-      s.on("updated-message", (data) => MessageHandlerSvc.handleEvent("updated-message", data, 'DartSocket')),
+      for (final event in const ['new-message', 'updated-message'])
+        s.on(event, (data) => MessageHandlerSvc.handleSocketEvent(event, data)),
       s.on("message-send-error", (data) => MessageHandlerSvc.handleEvent("message-send-error", data, 'DartSocket')),
       s.on("typing-indicator", (data) => MessageHandlerSvc.handleEvent("typing-indicator", data, 'DartSocket')),
       s.on("chat-read-status-changed",

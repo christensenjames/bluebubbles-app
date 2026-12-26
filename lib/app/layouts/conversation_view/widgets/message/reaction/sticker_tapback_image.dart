@@ -72,14 +72,20 @@ class _StickerTapbackImageState extends State<StickerTapbackImage> {
     }
   }
 
-  void _download(Attachment attachment) {
+  void _download(Attachment attachment, {bool explicit = false}) {
     _downloadWatch?.dispose();
     _downloadWatch = null;
-    AttachmentDownloader.startDownload(
+    late final AttachmentDownloadController controller;
+    controller = AttachmentDownloader.startDownload(
       attachment,
+      isExplicitDownload: explicit,
       onComplete: (_) => _show(attachment),
       onError: () {
-        if (mounted) setState(() => _failed = true);
+        if (!mounted || attachment.guid != _loadedGuid) return;
+        setState(() {
+          _awaitingTap = controller.blockedByNetwork;
+          _failed = !_awaitingTap;
+        });
       },
     );
   }
@@ -111,7 +117,7 @@ class _StickerTapbackImageState extends State<StickerTapbackImage> {
       return GestureDetector(
         onTap: () {
           setState(() => _awaitingTap = false);
-          _download(widget.attachment!);
+          _download(widget.attachment!, explicit: true);
         },
         child: FittedBox(child: Icon(Icons.download_outlined, color: context.theme.colorScheme.outline)),
       );

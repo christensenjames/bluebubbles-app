@@ -223,6 +223,8 @@ class AttachmentDownloadController extends GetxController {
   bool _suppressAutoSave;
   bool _deferred = false;
   bool _cancelled = false;
+  bool _blockedByNetwork = false;
+  bool get blockedByNetwork => current._blockedByNetwork;
   AttachmentDownloadController? _replacement;
   AttachmentDownloadController get current => _replacement?.current ?? this;
   bool get cancelled => current._cancelled;
@@ -371,6 +373,17 @@ class AttachmentDownloadController extends GetxController {
     }
   }
 
+  Future<bool?> _checkWifiOrEthernet() async {
+    final List<ConnectivityResult> connectivity;
+    try {
+      connectivity = await Connectivity().checkConnectivity();
+    } catch (e, s) {
+      Logger.warn("Couldn't check connectivity before download", error: e, trace: s);
+      return null;
+    }
+    return AttachmentsService.isWifiOrEthernet(connectivity);
+  }
+
   Future<void> fetchAttachment() async {
     if (attachment.guid == null || attachment.guid!.contains("temp")) {
       // First call runs inside Get.put -> onInit; failing synchronously would Get.delete mid-registration.
@@ -383,9 +396,6 @@ class AttachmentDownloadController extends GetxController {
     state.value = AttachmentDownloadState.downloading;
     stopwatch.start();
     _cancelToken = CancelToken();
-
-    // Mark as not downloaded while downloading (handles re-downloads)
-    attachment.isDownloaded = false;
 
     // For web, download to memory. For native platforms, write to disk.
     //
@@ -401,20 +411,32 @@ class AttachmentDownloadController extends GetxController {
     final Response response;
     _requestedMaxSize = null;
     try {
-      if (!_isExplicitDownload &&
-          SettingsSvc.settings.lowQualityImagesOnCellular.value &&
+      final resizeOnCellular = !_isExplicitDownload &&
           !kIsWeb &&
+          SettingsSvc.settings.lowQualityImagesOnCellular.value &&
           attachment.mimeStart == "image" &&
-          attachment.mimeType != "image/gif") {
-        final connectivity = await Connectivity().checkConnectivity();
-        if (!_isExplicitDownload &&
-            !connectivity.contains(ConnectivityResult.wifi) &&
-            !connectivity.contains(ConnectivityResult.ethernet)) {
-          _requestedMaxSize = 1280;
+          attachment.mimeType != "image/gif";
+      if (!_isExplicitDownload && (SettingsSvc.settings.onlyWifiDownload.value || resizeOnCellular)) {
+        final onWifiOrEthernet = await _checkWifiOrEthernet();
+        if (_failed) {
+          await _discardTemp(tempPath);
+          return;
+        }
+        // A queued download can change networks or be promoted to explicit before its request starts.
+        if (!_isExplicitDownload && onWifiOrEthernet != true) {
+          if (SettingsSvc.settings.onlyWifiDownload.value) {
+            if (tempPath != null) AttachmentDownloader._ownedStagingPaths.remove(tempPath);
+            _blockedByNetwork = true;
+            cancel();
+            AttachmentDownloader._removeFromQueue(this);
+            return;
+          }
+          if (onWifiOrEthernet == false && resizeOnCellular) _requestedMaxSize = 1280;
         }
       }
       if (_failed) return;
       _requestedOriginal = _isExplicitDownload;
+      attachment.isDownloaded = false;
       response = await HttpSvc.attachment.download(
         attachment.guid!,
         savePath: tempPath,

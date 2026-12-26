@@ -15,6 +15,14 @@ class CustomAvatarPanel extends StatefulWidget {
 }
 
 class _CustomAvatarPanelState extends State<CustomAvatarPanel> with ThemeHelpers {
+  final _controller = ConversationListController(showUnknownSenders: true, showArchivedChats: true);
+
+  @override
+  void dispose() {
+    _controller.onDelete();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return SettingsScaffold(
@@ -68,8 +76,7 @@ class _CustomAvatarPanelState extends State<CustomAvatarPanel> with ThemeHelpers
                   return ConversationTile(
                     key: Key(chat.guid.toString()),
                     chat: chat,
-                    controller: Get.put(ConversationListController(showUnknownSenders: true, showArchivedChats: true),
-                        tag: "custom-avatar-panel"),
+                    controller: _controller,
                     inSelectMode: true,
                     onSelect: (_) {
                       if (chat.customAvatarPath != null) {

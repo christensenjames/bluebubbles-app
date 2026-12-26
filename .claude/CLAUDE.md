@@ -37,6 +37,8 @@ Unit tests live in `test/` and run with `flutter test`. Run `bash scripts/instal
 the ObjectBox C library at `lib/libobjectbox.so` (gitignored), where tests load it from. DB tests call `openTestDatabase()`
 from `test/helpers/test_database.dart` once per file (`setUpAll`) and `Database.reset` between tests. UI and platform
 behavior still need verification on the target platform.
+The Kotlin tests in `android/app/src/test/` run with `./gradlew :app:testProdDebugUnitTest` from `android/`; the gitignored
+wrapper appears after the first `flutter build apk`.
 The build needs a `.env` file at the repo root (a declared, gitignored asset); an empty file suffices for tests.
 
 ## Branches

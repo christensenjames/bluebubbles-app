@@ -23,6 +23,13 @@ class _SupportedInteractiveState extends State<SupportedInteractive> with Automa
   iMessageAppData get data => widget.data;
   dynamic get file => File(content.path!);
   dynamic content;
+  final _preview = AttachmentPreviewLoader();
+
+  @override
+  void dispose() {
+    _preview.dispose();
+    super.dispose();
+  }
 
   @override
   bool get wantKeepAlive => true;
@@ -32,10 +39,10 @@ class _SupportedInteractiveState extends State<SupportedInteractive> with Automa
     super.build(context);
     if (content == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || content != null) return;
         final attachment = MessageStateScope.messageOf(context).dbAttachments.firstOrNull;
         if (attachment != null) {
-          content = AttachmentsSvc.getContent(attachment, autoDownload: true, onComplete: (file) {
+          content = _preview.load(attachment, onComplete: (file) {
             if (mounted) {
               setState(() {
                 content = file;

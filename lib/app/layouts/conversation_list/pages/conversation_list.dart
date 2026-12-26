@@ -58,6 +58,9 @@ class ConversationListController extends StatefulController {
 
   @override
   void onClose() {
+    iosScrollController.dispose();
+    materialScrollController.dispose();
+    samsungScrollController.dispose();
     pinDrag.dispose();
     super.onClose();
   }
@@ -193,19 +196,32 @@ class ConversationListController extends StatefulController {
 }
 
 class ConversationList extends CustomStateful<ConversationListController> {
-  ConversationList({super.key, required bool showArchivedChats, required bool showUnknownSenders, bool showSpam = false})
-      : super(
-            parentController: Get.put(
-                ConversationListController(
-                  showArchivedChats: showArchivedChats,
-                  showUnknownSenders: showUnknownSenders,
-                  showSpam: showSpam,
-                ),
-                tag: showArchivedChats
-                    ? "Archived"
-                    : showUnknownSenders
-                        ? "Unknown"
-                        : showSpam ? "Spam" : "Messages"));
+  final String _tag;
+
+  factory ConversationList({
+    Key? key,
+    required bool showArchivedChats,
+    required bool showUnknownSenders,
+    bool showSpam = false,
+  }) {
+    final tag = showArchivedChats
+        ? "Archived"
+        : showUnknownSenders
+            ? "Unknown"
+            : showSpam ? "Spam" : "Messages";
+    final controller = Get.isRegistered<ConversationListController>(tag: tag)
+        ? Get.find<ConversationListController>(tag: tag)
+        : Get.put(
+            ConversationListController(
+              showArchivedChats: showArchivedChats,
+              showUnknownSenders: showUnknownSenders,
+              showSpam: showSpam,
+            ),
+            tag: tag);
+    return ConversationList._(tag, key: key, parentController: controller);
+  }
+
+  const ConversationList._(this._tag, {super.key, required super.parentController});
 
   @override
   State<StatefulWidget> createState() => _ConversationListState();
@@ -238,11 +254,7 @@ class _ConversationListState extends CustomState<ConversationList, void, Convers
   @override
   void initState() {
     super.initState();
-    tag = controller.showArchivedChats
-        ? "Archived"
-        : controller.showUnknownSenders
-            ? "Unknown"
-            : controller.showSpam ? "Spam" : "Messages";
+    tag = widget._tag;
 
     if (!kIsWeb && _isMainList) {
       NavigationSvc.chatPaneObserver.reset();
@@ -342,6 +354,10 @@ class _ConversationListState extends CustomState<ConversationList, void, Convers
   @override
   void dispose() {
     _initTimer?.cancel();
+    // A replacement route can mount with the same tag before the old route leaves.
+    forceDelete = controller.updateWidgetFunctions[ConversationList]?.length == 1 &&
+        Get.isRegistered<ConversationListController>(tag: widget._tag) &&
+        identical(Get.find<ConversationListController>(tag: widget._tag), controller);
     _tabletModeWorker?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
